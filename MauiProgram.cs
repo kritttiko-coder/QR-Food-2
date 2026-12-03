@@ -32,24 +32,22 @@ public static class MauiProgram
         builder.Services.AddSingleton<Services.Maps.PlacesCache>();
         builder.Services.AddSingleton<Services.Maps.StoreSearchService>();
 
-        // Ключи
-string yandexJs = ApiKeys.YandexJs;
-string yandexGeo = ApiKeys.YandexGeo;
-string twoGisMap = ApiKeys.TwoGisMap;
-string twoGisCat = ApiKeys.TwoGisCatalog;
-string mapboxToken = ApiKeys.Mapbox;
+        // === Получаем ключи (из GitHub Secrets через переменные окружения) ===
+        string yandexJs = Services.ApiKeys.YandexJs;
+        string twoGis = Services.ApiKeys.TwoGisMap;
 
         // === Map-провайдеры ===
         builder.Services.AddSingleton<Services.Maps.IMapProvider, Services.Maps.Providers.OsmMapProvider>();
-        builder.Services.AddSingleton<Services.Maps.IMapProvider, Services.Maps.Providers.YandexMapProvider>();
-        builder.Services.AddSingleton<Services.Maps.IMapProvider, Services.Maps.Providers.TwoGisMapProvider>();
+        builder.Services.AddSingleton<Services.Maps.IMapProvider>(sp => new Services.Maps.Providers.YandexMapProvider(yandexJs));
+        builder.Services.AddSingleton<Services.Maps.IMapProvider>(sp => new Services.Maps.Providers.TwoGisMapProvider(twoGis));
         builder.Services.AddSingleton<Services.Maps.IMapProvider, Services.Maps.Providers.MapboxMapProvider>();
         builder.Services.AddSingleton<Services.Maps.IMapProvider, Services.Maps.Providers.GoogleMapProvider>();
 
         // === Places-провайдеры ===
-        builder.Services.AddSingleton<Services.Maps.IPlacesProvider, Services.Maps.Providers.OsmPlacesProvider>();
-        builder.Services.AddSingleton<Services.Maps.IPlacesProvider, Services.Maps.Providers.YandexPlacesProvider>();
-        builder.Services.AddSingleton<Services.Maps.IPlacesProvider, Services.Maps.Providers.TwoGisPlacesProvider>();
+        builder.Services.AddSingleton<Services.Maps.IPlacesProvider>(sp => new Services.Maps.Providers.OsmPlacesProvider(sp.GetRequiredService<HttpClient>()));
+        builder.Services.AddSingleton<Services.Maps.IPlacesProvider>(sp => new Services.Maps.Providers.YandexPlacesProvider(sp.GetRequiredService<HttpClient>(), ""));
+        builder.Services.AddSingleton<Services.Maps.IPlacesProvider>(sp => new Services.Maps.Providers.TwoGisPlacesProvider(sp.GetRequiredService<HttpClient>(), twoGis));
+        
         builder.Services.AddSingleton<Services.Maps.IPlacesProvider, Services.Maps.Providers.MapboxPlacesProvider>();
         builder.Services.AddSingleton<Services.Maps.IPlacesProvider, Services.Maps.Providers.GooglePlacesProvider>();
 
