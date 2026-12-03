@@ -25,6 +25,16 @@ public sealed class PlacesCache
         finally { _lock.Release(); }
     }
 
+    public async Task ClearAllAsync()
+{
+    await _lock.WaitAsync();
+    try
+    {
+        Preferences.Default.Remove(Key);
+    }
+    finally { _lock.Release(); }
+    }
+
     public async Task SetAsync(double lat, double lng, int radius, IReadOnlyList<NearbyStore> stores)
     {
         await _lock.WaitAsync();
