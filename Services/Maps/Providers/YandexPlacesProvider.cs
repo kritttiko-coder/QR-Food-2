@@ -6,16 +6,22 @@ namespace FoodExpiryApp.Services.Maps.Providers;
 public sealed class YandexPlacesProvider : IPlacesProvider
 {
     private readonly HttpClient _http;
-    public MapProviderType Type => MapProviderType.Yandex;
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(MapConfig.YandexGeosearchKey);
+    private readonly string _apiKey;
 
-    public YandexPlacesProvider(HttpClient http) => _http = http;
+    public YandexPlacesProvider(HttpClient http, string apiKey)
+    {
+        _http = http;
+        _apiKey = apiKey;
+    }
+
+    public MapProviderType Type => MapProviderType.Yandex;
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_apiKey);
 
     public async Task<IReadOnlyList<NearbyStore>> SearchStoresAsync(double lat, double lng, int radiusMeters, CancellationToken ct = default)
     {
         if (!IsConfigured) return Array.Empty<NearbyStore>();
         var ci = CultureInfo.InvariantCulture;
-        var url = $"https://search-maps.yandex.ru/v1/?apikey={MapConfig.YandexGeosearchKey}" +
+        var url = $"https://search-maps.yandex.ru/v1/?apikey={_apiKey}" +
                   $"&text=супермаркет&type=biz&lang=ru_RU" +
                   $"&ll={lng.ToString("F6", ci)},{lat.ToString("F6", ci)}" +
                   $"&spn=0.05,0.05&rspn=1&results=30";
