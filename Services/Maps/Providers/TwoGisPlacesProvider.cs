@@ -6,10 +6,16 @@ namespace FoodExpiryApp.Services.Maps.Providers;
 public sealed class TwoGisPlacesProvider : IPlacesProvider
 {
     private readonly HttpClient _http;
-    public MapProviderType Type => MapProviderType.TwoGis;
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(MapConfig.TwoGisCatalogKey);
+    private readonly string _apiKey;
 
-    public TwoGisPlacesProvider(HttpClient http) => _http = http;
+    public TwoGisPlacesProvider(HttpClient http, string apiKey)
+    {
+        _http = http;
+        _apiKey = apiKey;
+    }
+
+    public MapProviderType Type => MapProviderType.TwoGis;
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_apiKey);
 
     public async Task<IReadOnlyList<NearbyStore>> SearchStoresAsync(double lat, double lng, int radiusMeters, CancellationToken ct = default)
     {
@@ -19,7 +25,7 @@ public sealed class TwoGisPlacesProvider : IPlacesProvider
                   $"&point={lng.ToString("F6", ci)},{lat.ToString("F6", ci)}" +
                   $"&radius={radiusMeters}&page_size=30" +
                   $"&fields=items.point,items.name,items.address_name" +
-                  $"&key={MapConfig.TwoGisCatalogKey}";
+                  $"&key={_apiKey}";
 
         using var resp = await _http.GetAsync(url, ct);
         if (!resp.IsSuccessStatusCode) return Array.Empty<NearbyStore>();
