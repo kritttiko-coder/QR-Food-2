@@ -25,6 +25,9 @@ public class StorePage : ContentPage
     private Grid _rootGrid = null!;
     private Controls.MiniMapView? _miniMap;
     private Location? _currentLocation;
+    
+    // Для кнопки обновления
+    private Image _refreshIcon = null!;
 
     private List<ShoppingItem> _shoppingItems = new();
     private IReadOnlyList<NearbyStore> _nearbyStores = Array.Empty<NearbyStore>();
@@ -45,7 +48,6 @@ public class StorePage : ContentPage
             ?? new StoreService();
         _priceService = IPlatformApplication.Current?.Services.GetService<PriceService>();
 
-        // StoreSearchService может быть не зарегистрирован в DI — тогда пустой список провайдеров
         _storeSearch = IPlatformApplication.Current?.Services.GetService<StoreSearchService>()
             ?? new StoreSearchService(
                 Enumerable.Empty<IPlacesProvider>(),
@@ -73,24 +75,14 @@ public class StorePage : ContentPage
                 }
                 : JsonSerializer.Deserialize<List<ShoppingItem>>(json) ?? new List<ShoppingItem>();
         }
-        catch
-        {
-            _shoppingItems = new List<ShoppingItem>();
-        }
-
+        catch { _shoppingItems = new List<ShoppingItem>(); }
         SaveShoppingList();
     }
 
     private void SaveShoppingList()
     {
-        try
-        {
-            Preferences.Default.Set(ShoppingListKey, JsonSerializer.Serialize(_shoppingItems));
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Shopping list save error: {ex}");
-        }
+        try { Preferences.Default.Set(ShoppingListKey, JsonSerializer.Serialize(_shoppingItems)); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Shopping list save error: {ex}"); }
     }
 
     private void BuildUI()
@@ -100,67 +92,35 @@ public class StorePage : ContentPage
         // === ШАПКА ===
         var header = new Grid
         {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(GridLength.Star),
-                new ColumnDefinition(GridLength.Auto),
-                new ColumnDefinition(GridLength.Auto)
-            },
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) },
             ColumnSpacing = 12
         };
 
-        var title = new Label
-        {
-            Text = Loc.T("StoreTitle"),
-            FontSize = 28,
-            FontAttributes = FontAttributes.Bold,
-            VerticalOptions = LayoutOptions.Center,
-            TextColor = Colors.White
-        };
+        var title = new Label { Text = Loc.T("StoreTitle"), FontSize = 28, FontAttributes = FontAttributes.Bold, VerticalOptions = LayoutOptions.Center, TextColor = Colors.White };
 
         var locationRow = new HorizontalStackLayout { Spacing = 5, VerticalOptions = LayoutOptions.Center };
         locationRow.Children.Add(CreateTintedIcon("icon_pin.png", 19));
-        _locText = new Label
-        {
-            Text = "Поиск GPS...",
-            TextColor = Color.FromArgb("#C99AFF"),
-            FontSize = 14,
-            VerticalOptions = LayoutOptions.Center
-        };
+        _locText = new Label { Text = "Поиск GPS...", TextColor = Color.FromArgb("#C99AFF"), FontSize = 14, VerticalOptions = LayoutOptions.Center };
         locationRow.Children.Add(_locText);
         locationRow.Children.Add(CreateTintedIcon("icon_chevron_down.png", 13));
-        locationRow.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () => await ShowCityPicker())
-        });
+        locationRow.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await ShowCityPicker()) });
 
         var mapButton = CreateTintedIcon("icon_map.png", 27);
-        mapButton.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () => await OpenSelectedMap())
-        });
+        mapButton.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await OpenSelectedMap()) });
 
         header.Add(title, 0, 0);
         header.Add(locationRow, 1, 0);
         header.Add(mapButton, 2, 0);
 
         // === ПОИСК ===
-        var search = new SearchBar
-        {
-            Placeholder = "Поиск по магазинам или продуктам",
-            HeightRequest = 54,
-            FontSize = 15,
-            CancelButtonColor = Color.FromArgb("#A978F5")
-        };
+        var search = new SearchBar { Placeholder = "Поиск по магазинам или продуктам", HeightRequest = 54, FontSize = 15, CancelButtonColor = Color.FromArgb("#A978F5") };
         ThemeManager.BindSearch(search);
         var searchFrame = new Border
         {
-            StrokeThickness = 1,
-            Stroke = Color.FromArgb("#29253A"),
+            StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"),
             StrokeShape = new RoundRectangle { CornerRadius = 20 },
             BackgroundColor = Color.FromArgb("#191727"),
-            Padding = new Thickness(8, 0),
-            Content = search
+            Padding = new Thickness(8, 0), Content = search
         };
         search.TextChanged += (_, e) =>
         {
@@ -172,67 +132,35 @@ public class StorePage : ContentPage
         // === ОСНОВНАЯ СЕТКА ===
         var mainGrid = new Grid
         {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(new GridLength(0.45, GridUnitType.Star)),
-                new ColumnDefinition(new GridLength(0.55, GridUnitType.Star))
-            },
-            ColumnSpacing = 10,
-            HeightRequest = 590
+            ColumnDefinitions = { new ColumnDefinition(new GridLength(0.45, GridUnitType.Star)), new ColumnDefinition(new GridLength(0.55, GridUnitType.Star)) },
+            ColumnSpacing = 10, HeightRequest = 590
         };
 
         // Левая панель — список покупок
         _shopItemsContainer = new VerticalStackLayout { Spacing = 17 };
         var shoppingHeader = new HorizontalStackLayout { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
         shoppingHeader.Children.Add(CreateTintedIcon("icon_basket.png", 23));
-        shoppingHeader.Children.Add(new Label
-        {
-            Text = Loc.T("ShoppingList"),
-            FontSize = 16,
-            TextColor = Colors.White,
-            VerticalOptions = LayoutOptions.Center
-        });
+        shoppingHeader.Children.Add(new Label { Text = Loc.T("ShoppingList"), FontSize = 16, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center });
 
-        var listScroll = new ScrollView
-        {
-            Content = _shopItemsContainer,
-            VerticalOptions = LayoutOptions.Fill,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Never
-        };
+        var listScroll = new ScrollView { Content = _shopItemsContainer, VerticalOptions = LayoutOptions.Fill, VerticalScrollBarVisibility = ScrollBarVisibility.Never };
 
         var addButton = CreateOutlineButton("+  Добавить", Color.FromArgb("#B66AFF"));
-        addButton.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () => await ShowAddItemPopup())
-        });
+        addButton.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await ShowAddItemPopup()) });
 
         var deleteButton = CreateOutlineButton("▤  Удалить", Color.FromArgb("#FF354F"));
-        deleteButton.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () => await DeleteCheckedItems())
-        });
+        deleteButton.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await DeleteCheckedItems()) });
 
         var listActions = new Grid
         {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(GridLength.Star),
-                new ColumnDefinition(GridLength.Star)
-            },
-            ColumnSpacing = 7,
-            Margin = new Thickness(0, 12, 0, 0)
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
+            ColumnSpacing = 7, Margin = new Thickness(0, 12, 0, 0)
         };
         listActions.Add(addButton, 0, 0);
         listActions.Add(deleteButton, 1, 0);
 
         var leftContent = new Grid
         {
-            RowDefinitions =
-            {
-                new RowDefinition(GridLength.Auto),
-                new RowDefinition(GridLength.Star),
-                new RowDefinition(GridLength.Auto)
-            }
+            RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) }
         };
         leftContent.Add(shoppingHeader, 0, 0);
         leftContent.Add(listScroll, 0, 1);
@@ -240,58 +168,61 @@ public class StorePage : ContentPage
 
         var leftPanel = new Border
         {
-            StrokeThickness = 1,
-            Stroke = Color.FromArgb("#29253A"),
+            StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"),
             StrokeShape = new RoundRectangle { CornerRadius = 23 },
             BackgroundColor = Color.FromArgb("#12111E"),
-            Padding = new Thickness(12),
-            Content = leftContent
+            Padding = new Thickness(12), Content = leftContent
         };
         mainGrid.Add(leftPanel, 0, 0);
 
         // Правая колонка — карта + магазины
         var rightGrid = new Grid
         {
-            RowDefinitions =
-            {
-                new RowDefinition(new GridLength(1.45, GridUnitType.Star)),
-                new RowDefinition(new GridLength(1, GridUnitType.Star))
-            },
+            RowDefinitions = { new RowDefinition(new GridLength(1.45, GridUnitType.Star)), new RowDefinition(new GridLength(1, GridUnitType.Star)) },
             RowSpacing = 10
         };
 
-        // ✅ НАСТОЯЩАЯ КАРТА (MiniMapView)
-        var mapProviders = IPlatformApplication.Current?.Services
-            .GetServices<IMapProvider>()?.ToList() ?? new List<IMapProvider>();
-
+        var mapProviders = IPlatformApplication.Current?.Services.GetServices<IMapProvider>()?.ToList() ?? new List<IMapProvider>();
         _miniMap = new Controls.MiniMapView(mapProviders);
-
-        var mapContainer = new Border
-        {
-            StrokeThickness = 1,
-            Stroke = Color.FromArgb("#29253A"),
-            StrokeShape = new RoundRectangle { CornerRadius = 20 },
-            Content = _miniMap
-        };
+        var mapContainer = new Border { StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"), StrokeShape = new RoundRectangle { CornerRadius = 20 }, Content = _miniMap };
         rightGrid.Add(mapContainer, 0, 0);
 
-        // Магазины под картой
-        _storesListLayout = new VerticalStackLayout
+        // === БЛОК МАГАЗИНОВ С КНОПКОЙ ОБНОВЛЕНИЯ ===
+        _storesListLayout = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Fill };
+
+        // Заголовок и кнопка
+        var storesHeaderGrid = new Grid
         {
-            Spacing = 2,
-            Padding = new Thickness(12, 10),
-            VerticalOptions = LayoutOptions.Fill
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+            Margin = new Thickness(0, 0, 0, 6)
         };
+
+        var storesHeaderText = new Label { Text = Loc.T("AvailableStores"), FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
+        
+        _refreshIcon = new Image { Source = "icon_sync.png", WidthRequest = 18, HeightRequest = 18, VerticalOptions = LayoutOptions.Center };
+        _refreshIcon.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
+
+        var refreshBtn = new Border { Padding = new Thickness(6), StrokeShape = new RoundRectangle { CornerRadius = 8 }, StrokeThickness = 0, BackgroundColor = Color.FromRgba(255, 255, 255, 0.05f), Content = _refreshIcon };
+        refreshBtn.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await ForceRefreshStoresAsync()) });
+
+        storesHeaderGrid.Add(storesHeaderText, 0, 0);
+        storesHeaderGrid.Add(refreshBtn, 1, 0);
+
+        var storesContainer = new VerticalStackLayout
+        {
+            Spacing = 0,
+            Padding = new Thickness(12, 10),
+            Children = { storesHeaderGrid, _storesListLayout }
+        };
+
         var storesPanel = new Border
         {
-            StrokeThickness = 1,
-            Stroke = Color.FromArgb("#29253A"),
+            StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"),
             StrokeShape = new RoundRectangle { CornerRadius = 20 },
             BackgroundColor = Color.FromArgb("#151321"),
-            Content = new ScrollView { Content = _storesListLayout, VerticalScrollBarVisibility = ScrollBarVisibility.Never }
+            Content = new ScrollView { Content = storesContainer, VerticalScrollBarVisibility = ScrollBarVisibility.Never }
         };
         rightGrid.Add(storesPanel, 0, 1);
-
         mainGrid.Add(rightGrid, 1, 0);
 
         // === ШАБЛОН ===
@@ -302,14 +233,8 @@ public class StorePage : ContentPage
         var chevron = CreateTintedIcon("icon_chevron_right.png", 20);
         var templateGrid = new Grid
         {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(GridLength.Auto),
-                new ColumnDefinition(GridLength.Star),
-                new ColumnDefinition(GridLength.Auto)
-            },
-            ColumnSpacing = 15,
-            Padding = new Thickness(15, 16)
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+            ColumnSpacing = 15, Padding = new Thickness(15, 16)
         };
         templateGrid.Add(templateIcon, 0, 0);
         templateGrid.Add(templateText, 1, 0);
@@ -317,34 +242,22 @@ public class StorePage : ContentPage
 
         var templateCard = new Border
         {
-            StrokeThickness = 1,
-            Stroke = Color.FromArgb("#29253A"),
+            StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"),
             StrokeShape = new RoundRectangle { CornerRadius = 23 },
             BackgroundColor = Color.FromArgb("#151321"),
             Content = templateGrid
         };
-        templateCard.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () => await ShowTemplatesPopup())
-        });
+        templateCard.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await ShowTemplatesPopup()) });
 
         var pageContent = new VerticalStackLayout
         {
-            Padding = new Thickness(18, 22, 18, 20),
-            Spacing = 14,
+            Padding = new Thickness(18, 22, 18, 20), Spacing = 14,
             Children = { header, searchFrame, mainGrid, templateCard }
         };
 
         var scroll = new ScrollView { Content = pageContent, VerticalScrollBarVisibility = ScrollBarVisibility.Never };
 
-        _rootGrid = new Grid
-        {
-            RowDefinitions =
-            {
-                new RowDefinition(GridLength.Star),
-                new RowDefinition(GridLength.Auto)
-            }
-        };
+        _rootGrid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) } };
         _rootGrid.Add(scroll, 0, 0);
         _rootGrid.Add(new BottomNavBar(1, _repo), 0, 1);
         Content = _rootGrid;
@@ -355,16 +268,8 @@ public class StorePage : ContentPage
 
     private Image CreateTintedIcon(string source, double size)
     {
-        var image = new Image
-        {
-            Source = source,
-            WidthRequest = size,
-            HeightRequest = size,
-            Aspect = Aspect.AspectFit,
-            VerticalOptions = LayoutOptions.Center
-        };
-        try { image.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor }); }
-        catch { }
+        var image = new Image { Source = source, WidthRequest = size, HeightRequest = size, Aspect = Aspect.AspectFit, VerticalOptions = LayoutOptions.Center };
+        try { image.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor }); } catch { }
         return image;
     }
 
@@ -372,31 +277,51 @@ public class StorePage : ContentPage
     {
         return new Border
         {
-            Stroke = color.WithAlpha(0.65f),
-            StrokeThickness = 1,
+            Stroke = color.WithAlpha(0.65f), StrokeThickness = 1,
             StrokeShape = new RoundRectangle { CornerRadius = 13 },
-            BackgroundColor = Color.FromArgb("#171522"),
-            HeightRequest = 48,
-            Padding = new Thickness(3, 0),
-            Content = new Label
-            {
-                Text = text,
-                TextColor = color,
-                FontSize = 13,
-                HorizontalTextAlignment = TextAlignment.Center,
-                VerticalTextAlignment = TextAlignment.Center,
-                LineBreakMode = LineBreakMode.TailTruncation
-            }
+            BackgroundColor = Color.FromArgb("#171522"), HeightRequest = 48, Padding = new Thickness(3, 0),
+            Content = new Label { Text = text, TextColor = color, FontSize = 13, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation }
         };
     }
 
-    // === ЗАГРУЗКА МЕСТОПОЛОЖЕНИЯ И МАГАЗИНОВ ===
+    // === ЛОГИКА ОБНОВЛЕНИЯ ===
+    private async Task ForceRefreshStoresAsync()
+    {
+        if (_currentLocation == null)
+        {
+            await DisplayAlert("Обновление", "Сначала нужно определить местоположение.", "OK");
+            return;
+        }
+
+        try
+        {
+            // Визуально показываем, что идет загрузка
+            _refreshIcon.Rotation = 0;
+            await _refreshIcon.RotateTo(360, 1000, Easing.CubicInOut); 
+
+            // Очищаем кэш в StoreSearchService
+            await _storeSearch.ClearCacheAsync();
+
+            // Запрашиваем магазины заново, пропуская кэш
+            _nearbyStores = await _storeSearch.FindAsync(
+                _currentLocation.Latitude,
+                _currentLocation.Longitude,
+                radiusMeters: 3000,
+                skipCache: true);
+
+            RenderStores();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Ошибка обновления", ex.Message, "OK");
+        }
+    }
+
     private async Task LoadLocationAndStoresAsync()
     {
         try
         {
             var userLocation = await _storeService.GetCurrentLocationAsync();
-
             if (userLocation == null)
             {
                 _locText.Text = "GPS отключен";
@@ -407,15 +332,10 @@ public class StorePage : ContentPage
             }
 
             _currentLocation = userLocation;
-
             var city = await _storeService.GetCityNameAsync(userLocation);
             _locText.Text = string.IsNullOrWhiteSpace(city) ? "Определено по GPS" : city;
 
-            _nearbyStores = await _storeSearch.FindAsync(
-                userLocation.Latitude,
-                userLocation.Longitude,
-                radiusMeters: 3000);
-
+            _nearbyStores = await _storeSearch.FindAsync(userLocation.Latitude, userLocation.Longitude, radiusMeters: 3000);
             MainThread.BeginInvokeOnMainThread(RenderStores);
         }
         catch (Exception ex)
@@ -446,10 +366,7 @@ public class StorePage : ContentPage
 
         if (_currentLocation != null)
         {
-            _nearbyStores = await _storeSearch.FindAsync(
-                _currentLocation.Latitude,
-                _currentLocation.Longitude,
-                radiusMeters: 3000);
+            _nearbyStores = await _storeSearch.FindAsync(_currentLocation.Latitude, _currentLocation.Longitude, radiusMeters: 3000);
             RenderStores();
         }
     }
@@ -458,12 +375,7 @@ public class StorePage : ContentPage
     {
         try
         {
-            if (_currentLocation == null)
-            {
-                await DisplayAlert("Карта", "Местоположение пока недоступно.", "OK");
-                return;
-            }
-
+            if (_currentLocation == null) { await DisplayAlert("Карта", "Местоположение недоступно.", "OK"); return; }
             var lat = _currentLocation.Latitude.ToString(CultureInfo.InvariantCulture);
             var lon = _currentLocation.Longitude.ToString(CultureInfo.InvariantCulture);
 
@@ -473,16 +385,11 @@ public class StorePage : ContentPage
                 MapProviderType.TwoGis => $"https://2gis.ru/geo/{lon},{lat}",
                 _ => $"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
             };
-
             await Launcher.Default.OpenAsync(uri);
         }
-        catch (Exception ex)
-        {
-            await DisplayAlert("Карта", $"Не удалось открыть карту: {ex.Message}", "OK");
-        }
+        catch (Exception ex) { await DisplayAlert("Карта", $"Ошибка: {ex.Message}", "OK"); }
     }
 
-    // === СПИСОК ПОКУПОК ===
     private async Task ShowAddItemPopup()
     {
         try
@@ -503,22 +410,14 @@ public class StorePage : ContentPage
             SaveShoppingList();
             RenderShoppingList();
         }
-        catch (Exception ex)
-        {
-            await DisplayAlert("Не удалось добавить товар", ex.Message, "OK");
-        }
+        catch (Exception ex) { await DisplayAlert("Ошибка", ex.Message, "OK"); }
     }
 
     private async Task DeleteCheckedItems()
     {
         var checkedCount = _shoppingItems.Count(item => item.IsChecked);
-        if (checkedCount == 0)
-        {
-            await DisplayAlert("Список покупок", "Сначала отметьте товары, которые хотите удалить.", "OK");
-            return;
-        }
-
-        var confirm = await DisplayAlert("Удаление", $"Удалить отмеченные товары ({checkedCount})?", "Удалить", "Отмена");
+        if (checkedCount == 0) { await DisplayAlert("Список покупок", "Отметьте товары для удаления.", "OK"); return; }
+        var confirm = await DisplayAlert("Удаление", $"Удалить отмеченные ({checkedCount})?", "Удалить", "Отмена");
         if (!confirm) return;
 
         _shoppingItems.RemoveAll(item => item.IsChecked);
@@ -526,7 +425,6 @@ public class StorePage : ContentPage
         RenderShoppingList();
     }
 
-    // === ШАБЛОНЫ ===
     private async Task ShowTemplatesPopup()
     {
         var customTemplates = LoadCustomTemplates();
@@ -538,11 +436,7 @@ public class StorePage : ContentPage
         var selected = await DisplayActionSheet("Шаблоны покупок", "Отмена", null, options.ToArray());
         if (string.IsNullOrWhiteSpace(selected) || selected == "Отмена") return;
 
-        if (selected == "Создать свой шаблон")
-        {
-            await CreateCustomTemplate();
-            return;
-        }
+        if (selected == "Создать свой шаблон") { await CreateCustomTemplate(); return; }
 
         List<ShoppingItem> templateItems;
         if (selected == "Классический") templateItems = _storeService.GetTemplate("Базовый");
@@ -552,15 +446,7 @@ public class StorePage : ContentPage
         if (templateItems.Count == 0) return;
 
         foreach (var item in templateItems)
-        {
-            _shoppingItems.Add(new ShoppingItem
-            {
-                Name = item.Name,
-                Quantity = item.Quantity,
-                Emoji = item.Emoji,
-                Price = _priceService?.GetPrice(item.Name) ?? item.Price
-            });
-        }
+            _shoppingItems.Add(new ShoppingItem { Name = item.Name, Quantity = item.Quantity, Emoji = item.Emoji, Price = _priceService?.GetPrice(item.Name) ?? item.Price });
 
         SaveShoppingList();
         RenderShoppingList();
@@ -568,42 +454,32 @@ public class StorePage : ContentPage
 
     private async Task CreateCustomTemplate()
     {
-        var templateName = await DisplayPromptAsync("Новый шаблон", "Название шаблона:", "Продолжить", "Отмена", "Например, Еженедельные покупки", maxLength: 50);
+        var templateName = await DisplayPromptAsync("Новый шаблон", "Название шаблона:", "Далее", "Отмена", "Например, Еженедельные", maxLength: 50);
         if (string.IsNullOrWhiteSpace(templateName)) return;
 
         var templateItems = new List<ShoppingItem>();
         while (true)
         {
-            var name = await DisplayPromptAsync("Товары шаблона", "Введите название товара. Оставьте поле пустым, чтобы закончить:", "Добавить", "Готово", "Название товара", maxLength: 80);
+            var name = await DisplayPromptAsync("Товары шаблона", "Название (пустое поле = закончить):", "Добавить", "Готово", "Название товара", maxLength: 80);
             if (string.IsNullOrWhiteSpace(name)) break;
 
-            var quantity = await DisplayPromptAsync("Количество", $"Количество для «{name.Trim()}»:", "Добавить", "Завершить", "Например, 1 шт.", initialValue: "1 шт.", maxLength: 30);
+            var quantity = await DisplayPromptAsync("Количество", $"Кол-во для «{name.Trim()}»:", "Добавить", "Завершить", "1 шт.", initialValue: "1 шт.", maxLength: 30);
             if (quantity == null) break;
 
-            templateItems.Add(new ShoppingItem
-            {
-                Name = name.Trim(),
-                Quantity = quantity.Trim(),
-                Emoji = GuessEmoji(name),
-                Price = _priceService?.GetPrice(name) ?? 0
-            });
+            templateItems.Add(new ShoppingItem { Name = name.Trim(), Quantity = quantity.Trim(), Emoji = GuessEmoji(name), Price = _priceService?.GetPrice(name) ?? 0 });
 
-            var more = await DisplayAlert("Шаблон", "Добавить ещё один товар?", "Добавить", "Сохранить");
+            var more = await DisplayAlert("Шаблон", "Добавить ещё товар?", "Да", "Нет");
             if (!more) break;
         }
 
-        if (templateItems.Count == 0)
-        {
-            await DisplayAlert("Шаблон", "Шаблон не сохранён: в нём нет товаров.", "OK");
-            return;
-        }
+        if (templateItems.Count == 0) { await DisplayAlert("Шаблон", "Не сохранён: нет товаров.", "OK"); return; }
 
         var templates = LoadCustomTemplates();
         templates.RemoveAll(t => string.Equals(t.Name, templateName.Trim(), StringComparison.OrdinalIgnoreCase));
         templates.Add(new SavedTemplate { Name = templateName.Trim(), Items = templateItems });
         Preferences.Default.Set(CustomTemplatesKey, JsonSerializer.Serialize(templates));
 
-        var addNow = await DisplayAlert("Шаблон сохранён", "Добавить его товары в текущий список?", "Добавить", "Позже");
+        var addNow = await DisplayAlert("Шаблон сохранён", "Добавить товары в список?", "Добавить", "Позже");
         if (addNow)
         {
             _shoppingItems.AddRange(templateItems.Select(i => new ShoppingItem { Name = i.Name, Quantity = i.Quantity, Emoji = i.Emoji, Price = i.Price }));
@@ -617,9 +493,7 @@ public class StorePage : ContentPage
         try
         {
             var json = Preferences.Default.Get(CustomTemplatesKey, "");
-            return string.IsNullOrWhiteSpace(json)
-                ? new List<SavedTemplate>()
-                : JsonSerializer.Deserialize<List<SavedTemplate>>(json) ?? new List<SavedTemplate>();
+            return string.IsNullOrWhiteSpace(json) ? new List<SavedTemplate>() : JsonSerializer.Deserialize<List<SavedTemplate>>(json) ?? new List<SavedTemplate>();
         }
         catch { return new List<SavedTemplate>(); }
     }
@@ -636,26 +510,16 @@ public class StorePage : ContentPage
         return "🛒";
     }
 
-    // === РЕНДЕР ===
     private void RenderShoppingList()
     {
         if (_shopItemsContainer == null) return;
         _shopItemsContainer.Children.Clear();
 
-        var filtered = _shoppingItems
-            .Where(item => string.IsNullOrWhiteSpace(_searchText) || item.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var filtered = _shoppingItems.Where(item => string.IsNullOrWhiteSpace(_searchText) || item.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase)).ToList();
 
         if (filtered.Count == 0)
         {
-            _shopItemsContainer.Children.Add(new Label
-            {
-                Text = _shoppingItems.Count == 0 ? "Список пока пуст" : "Ничего не найдено",
-                TextColor = Color.FromArgb("#938DA5"),
-                FontSize = 12,
-                HorizontalTextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 20)
-            });
+            _shopItemsContainer.Children.Add(new Label { Text = _shoppingItems.Count == 0 ? "Список пока пуст" : "Ничего не найдено", TextColor = Color.FromArgb("#938DA5"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 20) });
             return;
         }
 
@@ -665,33 +529,11 @@ public class StorePage : ContentPage
             check.CheckedChanged += (_, e) => { item.IsChecked = e.Value; SaveShoppingList(); RenderShoppingList(); };
 
             var icon = new Label { Text = item.Emoji, FontSize = 23, VerticalOptions = LayoutOptions.Center };
-            var title = new Label
-            {
-                Text = item.Name,
-                FontSize = 13,
-                TextColor = item.IsChecked ? Color.FromArgb("#858091") : Colors.White,
-                TextDecorations = item.IsChecked ? TextDecorations.Strikethrough : TextDecorations.None,
-                VerticalOptions = LayoutOptions.Center,
-                LineBreakMode = LineBreakMode.TailTruncation
-            };
+            var title = new Label { Text = item.Name, FontSize = 13, TextColor = item.IsChecked ? Color.FromArgb("#858091") : Colors.White, TextDecorations = item.IsChecked ? TextDecorations.Strikethrough : TextDecorations.None, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
             var quantity = new Label { Text = item.Quantity, FontSize = 11, TextColor = Color.FromArgb("#B7B0C8"), VerticalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.End };
 
-            var row = new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(GridLength.Auto),
-                    new ColumnDefinition(GridLength.Auto),
-                    new ColumnDefinition(GridLength.Star),
-                    new ColumnDefinition(GridLength.Auto)
-                },
-                ColumnSpacing = 5,
-                Padding = new Thickness(0, 5)
-            };
-            row.Add(check, 0, 0);
-            row.Add(icon, 1, 0);
-            row.Add(title, 2, 0);
-            row.Add(quantity, 3, 0);
+            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }, ColumnSpacing = 5, Padding = new Thickness(0, 5) };
+            row.Add(check, 0, 0); row.Add(icon, 1, 0); row.Add(title, 2, 0); row.Add(quantity, 3, 0);
             _shopItemsContainer.Children.Add(row);
         }
     }
@@ -701,124 +543,40 @@ public class StorePage : ContentPage
         if (_storesListLayout == null) return;
         _storesListLayout.Children.Clear();
 
-        // ✅ Обновляем карту
         if (_miniMap != null && _currentLocation != null)
         {
-            var markers = new List<MapMarker>
-            {
-                new(_currentLocation.Latitude, _currentLocation.Longitude, "Вы здесь", null, true)
-            };
-            foreach (var s in _nearbyStores)
-                markers.Add(new MapMarker(s.Lat, s.Lng, s.Name, s.Address));
-
+            var markers = new List<MapMarker> { new(_currentLocation.Latitude, _currentLocation.Longitude, "Вы здесь", null, true) };
+            foreach (var s in _nearbyStores) markers.Add(new MapMarker(s.Lat, s.Lng, s.Name, s.Address));
             _miniMap.Show(_currentLocation.Latitude, _currentLocation.Longitude, 15, markers);
         }
 
-        // Заголовок
-        var header = new HorizontalStackLayout { Spacing = 8, Margin = new Thickness(0, 0, 0, 5) };
-        header.Children.Add(CreateTintedIcon("icon_store.png", 21));
-        header.Children.Add(new Label
-        {
-            Text = Loc.T("AvailableStores"),
-            FontSize = 13,
-            FontAttributes = FontAttributes.Bold,
-            TextColor = Colors.White,
-            VerticalOptions = LayoutOptions.Center
-        });
-        _storesListLayout.Children.Add(header);
-
-        // Пустые состояния
         if (_currentLocation == null)
         {
-            _storesListLayout.Children.Add(new Label
-            {
-                Text = "Включите GPS, чтобы найти магазины рядом",
-                FontSize = 11,
-                TextColor = Color.FromArgb("#938DA5")
-            });
+            _storesListLayout.Children.Add(new Label { Text = "Включите GPS, чтобы найти магазины рядом", FontSize = 11, TextColor = Color.FromArgb("#938DA5") });
             return;
         }
 
         if (_nearbyStores.Count == 0)
         {
-            _storesListLayout.Children.Add(new Label
-            {
-                Text = "Магазины не найдены в радиусе 3 км",
-                FontSize = 11,
-                TextColor = Color.FromArgb("#938DA5")
-            });
+            _storesListLayout.Children.Add(new Label { Text = "Магазины не найдены в радиусе 3 км", FontSize = 11, TextColor = Color.FromArgb("#938DA5") });
             return;
         }
 
-        var filtered = _nearbyStores
-            .Where(s => string.IsNullOrWhiteSpace(_searchText)
-                || s.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-                || (s.Address ?? "").Contains(_searchText, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var filtered = _nearbyStores.Where(s => string.IsNullOrWhiteSpace(_searchText) || s.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase) || (s.Address ?? "").Contains(_searchText, StringComparison.OrdinalIgnoreCase)).ToList();
 
         foreach (var store in filtered)
         {
             var logoText = string.IsNullOrEmpty(store.Name) ? "?" : store.Name[0].ToString().ToUpper();
+            var brand = new Border { WidthRequest = 31, HeightRequest = 31, StrokeThickness = 0, StrokeShape = new RoundRectangle { CornerRadius = 9 }, BackgroundColor = Colors.White, Content = new Label { Text = logoText, TextColor = Color.FromArgb("#D83A43"), FontAttributes = FontAttributes.Bold, FontSize = 14, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center } };
+            var name = new Label { Text = store.Name, FontSize = 12, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+            var distanceText = store.DistanceMeters is { } d ? (d < 1000 ? $"{d:F0} м  ›" : $"{d / 1000:F1} км  ›") : "›";
+            var distance = new Label { Text = distanceText, FontSize = 11, TextColor = Color.FromArgb("#B8A6D6"), VerticalOptions = LayoutOptions.Center };
 
-            var brand = new Border
-            {
-                WidthRequest = 31,
-                HeightRequest = 31,
-                StrokeThickness = 0,
-                StrokeShape = new RoundRectangle { CornerRadius = 9 },
-                BackgroundColor = Colors.White,
-                Content = new Label
-                {
-                    Text = logoText,
-                    TextColor = Color.FromArgb("#D83A43"),
-                    FontAttributes = FontAttributes.Bold,
-                    FontSize = 14,
-                    HorizontalTextAlignment = TextAlignment.Center,
-                    VerticalTextAlignment = TextAlignment.Center
-                }
-            };
-
-            var name = new Label
-            {
-                Text = store.Name,
-                FontSize = 12,
-                TextColor = Colors.White,
-                VerticalOptions = LayoutOptions.Center,
-                LineBreakMode = LineBreakMode.TailTruncation
-            };
-
-            var distanceText = store.DistanceMeters is { } d
-                ? (d < 1000 ? $"{d:F0} м  ›" : $"{d / 1000:F1} км  ›")
-                : "›";
-
-            var distance = new Label
-            {
-                Text = distanceText,
-                FontSize = 11,
-                TextColor = Color.FromArgb("#B8A6D6"),
-                VerticalOptions = LayoutOptions.Center
-            };
-
-            var row = new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(GridLength.Auto),
-                    new ColumnDefinition(GridLength.Star),
-                    new ColumnDefinition(GridLength.Auto)
-                },
-                ColumnSpacing = 8,
-                Padding = new Thickness(0, 7)
-            };
-            row.Add(brand, 0, 0);
-            row.Add(name, 1, 0);
-            row.Add(distance, 2, 0);
+            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }, ColumnSpacing = 8, Padding = new Thickness(0, 7) };
+            row.Add(brand, 0, 0); row.Add(name, 1, 0); row.Add(distance, 2, 0);
 
             var captured = store;
-            row.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(async () => await OpenStoreMap(captured))
-            });
+            row.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await OpenStoreMap(captured)) });
             _storesListLayout.Children.Add(row);
         }
     }
@@ -829,7 +587,6 @@ public class StorePage : ContentPage
         {
             var lat = store.Lat.ToString(CultureInfo.InvariantCulture);
             var lon = store.Lng.ToString(CultureInfo.InvariantCulture);
-
             string uri = MapConfig.Preferred switch
             {
                 MapProviderType.Yandex => $"https://yandex.ru/maps/?pt={lon},{lat}&z=18&l=map",
@@ -838,10 +595,7 @@ public class StorePage : ContentPage
             };
             await Launcher.Default.OpenAsync(uri);
         }
-        catch (Exception ex)
-        {
-            await DisplayAlert("Карта", $"Не удалось открыть магазин на карте: {ex.Message}", "OK");
-        }
+        catch (Exception ex) { await DisplayAlert("Карта", $"Ошибка: {ex.Message}", "OK"); }
     }
 
     protected override void OnNavigatedTo(NavigatedToEventArgs args)
