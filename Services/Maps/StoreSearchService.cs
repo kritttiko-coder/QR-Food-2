@@ -5,18 +5,20 @@ public sealed class StoreSearchService
     private readonly IReadOnlyList<IPlacesProvider> _providers;
     private readonly PlacesCache _cache;
 
-    public async Task ClearCacheAsync() => await _cache.ClearAllAsync();
-
     public StoreSearchService(IEnumerable<IPlacesProvider> providers, PlacesCache cache)
     {
         _providers = providers.ToList();
         _cache = cache;
     }
 
-    public async Task<IReadOnlyList<NearbyStore>> FindAsync(double lat, double lng, int radiusMeters, CancellationToken ct = default)
+    
+    public async Task<IReadOnlyList<NearbyStore>> FindAsync(double lat, double lng, int radiusMeters, bool skipCache = false, CancellationToken ct = default)
     {
-        var cached = await _cache.GetAsync(lat, lng, radiusMeters);
-        if (cached is { Count: > 0 }) return cached;
+        if (!skipCache)
+        {
+            var cached = await _cache.GetAsync(lat, lng, radiusMeters);
+            if (cached is { Count: > 0 }) return cached;
+        }
 
         var preferred = MapConfig.Preferred;
         var ordered = _providers
@@ -38,4 +40,6 @@ public sealed class StoreSearchService
         }
         return Array.Empty<NearbyStore>();
     }
+
+    public async Task ClearCacheAsync() => await _cache.ClearAllAsync();
 }
