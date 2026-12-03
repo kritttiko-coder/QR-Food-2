@@ -5,6 +5,8 @@ public sealed class StoreSearchService
     private readonly IReadOnlyList<IPlacesProvider> _providers;
     private readonly PlacesCache _cache;
 
+    public async Task ClearCacheAsync() => await _cache.ClearAllAsync();
+
     public StoreSearchService(IEnumerable<IPlacesProvider> providers, PlacesCache cache)
     {
         _providers = providers.ToList();
