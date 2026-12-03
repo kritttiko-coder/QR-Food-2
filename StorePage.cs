@@ -56,6 +56,7 @@ public class StorePage : ContentPage
         Title = Loc.T("StoreTitle");
         ThemeManager.BindPage(this);
         LoadShoppingList();
+        ThemeManager.Apply();
         BuildUI();
     }
 
