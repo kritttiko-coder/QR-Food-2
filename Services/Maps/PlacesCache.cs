@@ -6,7 +6,7 @@ namespace FoodExpiryApp.Services.Maps;
 public sealed class PlacesCache
 {
     private const string Key = "places_cache_v1";
-    private const int TtlMinutes = 15;
+    private const int TtlMinutes = 240;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     private sealed class Entry { public DateTime CachedAt { get; set; } public List<NearbyStore> Stores { get; set; } = new(); }
