@@ -1,4 +1,3 @@
-
 using FoodExpiryApp.Models;
 using FoodExpiryApp.Services;
 using Microsoft.Maui.Controls;
@@ -11,15 +10,8 @@ public class ProductEditPage : ContentPage
     private readonly ProductRepository repo;
     private readonly Product? editingProduct;
 
-    private static readonly string[] Categories =
-    {
-        "Молочные",
-        "Напитки",
-        "Мясо и рыба",
-        "Овощи и фрукты",
-        "Заморозка",
-        "Другое"
-    };
+    // Порядок чипов = порядок фильтров в MainPage
+    private static readonly string[] Categories = ProductFilters.Order;
 
     private readonly Entry name = new()
     {
@@ -51,16 +43,26 @@ public class ProductEditPage : ContentPage
         PlaceholderColor = Color.FromArgb("#AAA3B5")
     };
 
+    // НОВОЕ: цена (та же, что на вкладке магазина и в ScanPage)
+    private readonly Entry price = new()
+    {
+        Placeholder = "Цена, руб",
+        PlaceholderColor = Color.FromArgb("#AAA3B5"),
+        Keyboard = Keyboard.Numeric
+    };
+
     private readonly Picker category = new()
     {
         Title = "Категория",
         ItemsSource = Categories,
-        SelectedIndex = 5
+        SelectedIndex = Array.IndexOf(Categories, ProductFilters.Other)
     };
 
     private readonly DatePicker expiry = new()
     {
-        Date = AppClock.Now.Date.AddDays(7)
+        Date = AppClock.Now.Date.AddDays(7),
+        MinimumDate = new DateTime(1990, 1, 1),   //  фикс: разрешаем прошедшие даты
+        MaximumDate = DateTime.Today.AddYears(10)
     };
 
     public ProductEditPage(ProductRepository r, Product? product = null)
@@ -81,14 +83,11 @@ public class ProductEditPage : ContentPage
             variant.Text = product.Variant;
             volume.Text = product.Volume;
             code.Text = product.Barcode;
+            price.Text = product.Price > 0 ? product.Price.ToString("0.##") : "";
             expiry.Date = product.ExpiryDate.Date;
 
-            int index = Array.IndexOf(
-                Categories,
-                product.Category
-            );
-
-            category.SelectedIndex = index >= 0 ? index : 5;
+            int index = Array.IndexOf(Categories, product.Category);
+            category.SelectedIndex = index >= 0 ? index : Array.IndexOf(Categories, ProductFilters.Other);
         }
 
         var heading = new Label
@@ -106,15 +105,11 @@ public class ProductEditPage : ContentPage
 
         var save = new Button
         {
-            Text = isEditing
-                ? "Сохранить изменения"
-                : "Сохранить",
-
+            Text = isEditing ? "Сохранить изменения" : "Сохранить",
             CornerRadius = 16,
             HeightRequest = 56,
             FontAttributes = FontAttributes.Bold
         };
-
         save.Clicked += Save;
 
         var layout = new VerticalStackLayout
@@ -129,6 +124,7 @@ public class ProductEditPage : ContentPage
                 variant,
                 volume,
                 code,
+                price,          // цена перед категорией
                 category,
                 expiryLabel,
                 expiry,
@@ -136,94 +132,44 @@ public class ProductEditPage : ContentPage
             }
         };
 
-        Content = new ScrollView
-        {
-            Content = layout
-        };
+        Content = new ScrollView { Content = layout };
 
-        // Привязка оформления к текущей теме
         ThemeManager.BindPage(this);
 
-        // Заголовок и обычный текст
-        heading.SetDynamicResource(
-            Label.TextColorProperty,
-            "AppText"
-        );
+        heading.SetDynamicResource(Label.TextColorProperty, "AppText");
+        expiryLabel.SetDynamicResource(Label.TextColorProperty, "AppText");
 
-        expiryLabel.SetDynamicResource(
-            Label.TextColorProperty,
-            "AppText"
-        );
-
-        // Поля ввода
         BindEntryTheme(name);
         BindEntryTheme(brand);
         BindEntryTheme(variant);
         BindEntryTheme(volume);
         BindEntryTheme(code);
+        BindEntryTheme(price);
 
-        // Категория
-        category.SetDynamicResource(
-            Picker.TextColorProperty,
-            "AppText"
-        );
+        category.SetDynamicResource(Picker.TextColorProperty, "AppText");
+        category.SetDynamicResource(Picker.BackgroundColorProperty, "AppField");
 
-        category.SetDynamicResource(
-            Picker.BackgroundColorProperty,
-            "AppField"
-        );
+        expiry.SetDynamicResource(DatePicker.TextColorProperty, "AppText");
+        expiry.SetDynamicResource(DatePicker.BackgroundColorProperty, "AppField");
 
-        // Дата окончания срока годности
-        expiry.SetDynamicResource(
-            DatePicker.TextColorProperty,
-            "AppText"
-        );
-
-        expiry.SetDynamicResource(
-            DatePicker.BackgroundColorProperty,
-            "AppField"
-        );
-
-        // Кнопка сохранения
-        save.SetDynamicResource(
-            Button.BackgroundColorProperty,
-            "AppAccent"
-        );
-
-        save.SetDynamicResource(
-            Button.TextColorProperty,
-            "AppAccentText"
-        );
+        save.SetDynamicResource(Button.BackgroundColorProperty, "AppAccent");
+        save.SetDynamicResource(Button.TextColorProperty, "AppAccentText");
     }
 
     private static void BindEntryTheme(Entry entry)
     {
-        entry.SetDynamicResource(
-            Entry.TextColorProperty,
-            "AppText"
-        );
-
-        entry.SetDynamicResource(
-            Entry.BackgroundColorProperty,
-            "AppField"
-        );
+        entry.SetDynamicResource(Entry.TextColorProperty, "AppText");
+        entry.SetDynamicResource(Entry.BackgroundColorProperty, "AppField");
     }
 
     private async void Save(object? sender, EventArgs e)
     {
         if (string.IsNullOrWhiteSpace(name.Text))
         {
-            await DisplayAlert(
-                "Название",
-                "Введите название продукта.",
-                "ОК"
-            );
-
+            await DisplayAlert("Название", "Введите название продукта.", "ОК");
             return;
         }
 
-        // При редактировании сохраняем существующую запись
-        // и её Id. При добавлении создаём новую.
         var product = editingProduct ?? new Product();
 
         product.Name = name.Text.Trim();
@@ -231,8 +177,19 @@ public class ProductEditPage : ContentPage
         product.Variant = variant.Text?.Trim() ?? "";
         product.Volume = volume.Text?.Trim() ?? "";
         product.Barcode = code.Text?.Trim() ?? "";
-        product.Category =
-            category.SelectedItem?.ToString() ?? "Другое";
+
+        // Цена
+        product.Price = double.TryParse(price.Text, out var p) ? p : 0;
+
+        // Авто-детект категории, если оставили "Другое"
+        var selectedCat = category.SelectedItem?.ToString();
+        if (string.IsNullOrWhiteSpace(selectedCat) || selectedCat == ProductFilters.Other)
+        {
+            var detected = ProductFilters.DetectCategoryByName(product.Name);
+            if (detected != ProductFilters.Other)
+                selectedCat = detected;
+        }
+        product.Category = selectedCat ?? ProductFilters.Other;
 
         product.ExpiryDate = expiry.Date.Date;
 
@@ -243,11 +200,7 @@ public class ProductEditPage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlert(
-                "Ошибка сохранения",
-                ex.Message,
-                "ОК"
-            );
+            await DisplayAlert("Ошибка сохранения", ex.Message, "ОК");
         }
     }
 }
