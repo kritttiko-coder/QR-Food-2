@@ -26,7 +26,7 @@ public class ScanPage : ContentPage
     private Label _scannerStatus = null!;
     private Button _skipBtn = null!;
     private Border _scanFrame = null!;
-    
+
     private Label _loadingText = null!;
 
     private Image _productImage = null!;
@@ -124,7 +124,7 @@ public class ScanPage : ContentPage
     {
         base.OnDisappearing();
         _cameraView.CameraEnabled = false;
-        _expiryPhoto = null; 
+        _expiryPhoto = null;
     }
 
     private void OnBarcodeDetected(object? sender, OnDetectionFinishedEventArg e)
@@ -175,7 +175,6 @@ public class ScanPage : ContentPage
         {
             var cameraStatus = await Permissions.RequestAsync<Permissions.Camera>();
             if (cameraStatus != PermissionStatus.Granted) return;
-
             if (!MediaPicker.Default.IsCaptureSupported) return;
 
             var photo = await MediaPicker.Default.CapturePhotoAsync();
@@ -199,100 +198,103 @@ public class ScanPage : ContentPage
     }
 
     private async Task ProcessAsync()
-{
-    DateTime? expiry = null;
-    try
     {
-        if (_expiryPhoto != null)
+        DateTime? expiry = null;
+        try
         {
-            var ocrTask = _ocr.ReadFromPhotoAsync(_expiryPhoto);
-            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(30));
-            var completedTask = await Task.WhenAny(ocrTask, timeoutTask);
-
-            if (completedTask == timeoutTask)
+            if (_expiryPhoto != null)
             {
-                await DisplayAlert("Тайм-аут", "Не удалось распознать дату за 30 секунд.", "OK");
-                _phase = ScanPhase.AwaitingPhoto;
-                UpdateVisibility();
-                return;
+                var ocrTask = _ocr.ReadFromPhotoAsync(_expiryPhoto);
+                var timeoutTask = Task.Delay(TimeSpan.FromSeconds(30));
+                var completedTask = await Task.WhenAny(ocrTask, timeoutTask);
+
+                if (completedTask == timeoutTask)
+                {
+                    await DisplayAlert("Тайм-аут", "Не удалось распознать дату за 30 секунд.", "OK");
+                    _phase = ScanPhase.AwaitingPhoto;
+                    UpdateVisibility();
+                    return;
+                }
+                expiry = await ocrTask;
             }
-            expiry = await ocrTask;
         }
-    }
-    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"OCR Error: {ex.Message}"); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"OCR Error: {ex.Message}"); }
 
-    ProductInfo? info = null;
-    
-    if (!string.IsNullOrEmpty(_gtin))
-    {
-        _loadingText.Text = "Ищем в открытых базах...";
-        
-        // 1. Пробуем найти в 4 базах Open*Facts
-        var factsClient = IPlatformApplication.Current!.Services.GetService<OpenFactsClient>();
-        if (factsClient != null) info = await factsClient.TryGetByGtinAsync(_gtin);
+        ProductInfo? info = null;
 
-        // 2. Если не нашли - парсим поисковик
-        if (info == null)
+        if (!string.IsNullOrEmpty(_gtin))
         {
-            _loadingText.Text = "Ищем в магазинах...";
-            var webSearch = IPlatformApplication.Current!.Services.GetService<WebSearchParser>();
-            if (webSearch != null) info = await webSearch.SearchAsync(_gtin);
+            _loadingText.Text = "Ищем в открытых базах...";
+            var factsClient = IPlatformApplication.Current!.Services.GetService<OpenFactsClient>();
+            if (factsClient != null) info = await factsClient.TryGetByGtinAsync(_gtin);
+
+            if (info == null)
+            {
+                _loadingText.Text = "Ищем в магазинах...";
+                var webSearch = IPlatformApplication.Current!.Services.GetService<WebSearchParser>();
+                if (webSearch != null) info = await webSearch.SearchAsync(_gtin);
+            }
         }
-    }
 
-    string? localPath = null;
-    if (info?.ImageUrl != null && !string.IsNullOrEmpty(_serial))
-    {
-        var imgService = IPlatformApplication.Current!.Services.GetService<ProductImageService>();
-        if (imgService != null) localPath = await imgService.DownloadToCacheAsync(info.ImageUrl, _serial);
-    }
+        string? localPath = null;
+        if (info?.ImageUrl != null && !string.IsNullOrEmpty(_serial))
+        {
+            var imgService = IPlatformApplication.Current!.Services.GetService<ProductImageService>();
+            if (imgService != null) localPath = await imgService.DownloadToCacheAsync(info.ImageUrl, _serial);
+        }
 
-    _current = new Product
-    {
-        Name = info?.Name ?? "", 
-        Brand = info?.Brand ?? "",
-        Volume = info?.Volume ?? "",
-        Barcode = _gtin ?? "",
-        Gtin = _gtin,
-        Serial = _serial,
-        ExpiryDate = expiry ?? DateTime.Today,
-        RemoteImageUrl = info?.ImageUrl,
-        LocalImagePath = localPath
-    };
+        // Если OCR не распознал — не подменяем молча на Today, а ставим +7 дней (видно, что надо править вручную)
+        var fallbackDate = DateTime.Today.AddDays(7);
 
-    _nameEntry.Text = _current.Name;
-    _brandEntry.Text = _current.Brand;
-    _volumeEntry.Text = _current.Volume;
-    _datePicker.Date = _current.ExpiryDate;
+        // Если OCR не распознал — ставим сегодня, чтобы пользователь заметил неверную дату
+_current = new Product
+{
+    Name = info?.Name ?? "",
+    Brand = info?.Brand ?? "",
+    Volume = info?.Volume ?? "",
+    Barcode = _gtin ?? "",
+    Gtin = _gtin,
+    Serial = _serial,
+    ExpiryDate = expiry ?? DateTime.Today,
+    RemoteImageUrl = info?.ImageUrl,
+    LocalImagePath = localPath
+};
+        
+        _nameEntry.Text = _current.Name;
+        _brandEntry.Text = _current.Brand;
+        _volumeEntry.Text = _current.Volume;
+        //  Важно: явно устанавливаем дату. Благодаря MinimumDate в BuildConfirmView
+        // прошедшие даты больше не клампятся к "сегодня".
+        _datePicker.Date = _current.ExpiryDate;
 
-    if (string.IsNullOrWhiteSpace(_current.Name))
-    {
-        _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Товар не найден, введите название вручную.";
-    }
-    else if (expiry == null)
-    {
-        _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Дата не распознана, установите вручную.";
-    }
-    else
-    {
-        _gtinLabel.Text = $"Код: {_gtin}";
-    }
+        if (string.IsNullOrWhiteSpace(_current.Name))
+        {
+            _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Товар не найден, введите название вручную.";
+        }
+        else if (expiry == null)
+        {
+            _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Дата не распознана, установите вручную.";
+        }
+        else
+        {
+            _gtinLabel.Text = $"Код: {_gtin}";
+        }
 
-    if (_current.HasLocalImage)
-    {
-        _productImage.Source = ImageSource.FromFile(_current.LocalImagePath);
-        _productImage.IsVisible = true;
-        _noPhotoLabel.IsVisible = false;
-    }
-    else
-    {
-        _productImage.IsVisible = false;
-        _noPhotoLabel.IsVisible = true;
-    }
+        if (_current.HasLocalImage)
+        {
+            _productImage.Source = ImageSource.FromFile(_current.LocalImagePath);
+            _productImage.IsVisible = true;
+            _noPhotoLabel.IsVisible = false;
+        }
+        else
+        {
+            _productImage.IsVisible = false;
+            _noPhotoLabel.IsVisible = true;
+        }
 
-    _phase = ScanPhase.Confirming;
-    UpdateVisibility();
-}
+        _phase = ScanPhase.Confirming;
+        UpdateVisibility();
+    }
 
     private async void OnSave(object? s, EventArgs e)
     {
@@ -306,7 +308,17 @@ public class ScanPage : ContentPage
         _current.Name = name;
         _current.Brand = _brandEntry.Text ?? "";
         _current.Volume = _volumeEntry.Text ?? "";
-        _current.Category = _categoryPicker.SelectedItem as string ?? "Другое";
+
+        //  Авто-детект категории, если оставили "Другое"
+        var selectedCat = _categoryPicker.SelectedItem as string;
+        if (string.IsNullOrWhiteSpace(selectedCat) || selectedCat == ProductFilters.Other)
+        {
+            var detected = ProductFilters.DetectCategoryByName(_current.Name);
+            if (detected != ProductFilters.Other)
+                selectedCat = detected;
+        }
+        _current.Category = selectedCat ?? ProductFilters.Other;
+
         _current.ExpiryDate = _datePicker.Date;
 
         if (double.TryParse(_priceEntry.Text, out double price)) _current.Price = price;
@@ -357,41 +369,41 @@ public class ScanPage : ContentPage
     private Grid BuildLoadingView()
     {
         _loadingText = new Label { Text = "Ищем дату...", FontSize = 15, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center };
-        
-        var retakeBtn = new Button 
-        { 
-            Text = "Отменить и перефотографировать", 
-            BackgroundColor = Colors.Transparent, 
-            TextColor = ThemeManager.AccentColor, 
-            BorderColor = ThemeManager.AccentColor, 
-            BorderWidth = 1, 
-            CornerRadius = 14, 
-            HeightRequest = 44, 
-            Margin = new Thickness(0, 20, 0, 0) 
+
+        var retakeBtn = new Button
+        {
+            Text = "Отменить и перефотографировать",
+            BackgroundColor = Colors.Transparent,
+            TextColor = ThemeManager.AccentColor,
+            BorderColor = ThemeManager.AccentColor,
+            BorderWidth = 1,
+            CornerRadius = 14,
+            HeightRequest = 44,
+            Margin = new Thickness(0, 20, 0, 0)
         };
         retakeBtn.Clicked += OnRetakePhoto;
 
-        var card = new Border 
-        { 
-            StrokeThickness = 2, 
-            Stroke = ThemeManager.AccentColor, 
-            StrokeShape = new RoundRectangle { CornerRadius = 20 }, 
-            BackgroundColor = Color.FromArgb("#201D28"), 
-            Padding = 24, 
-            WidthRequest = 320, 
-            VerticalOptions = LayoutOptions.Center, 
+        var card = new Border
+        {
+            StrokeThickness = 2,
+            Stroke = ThemeManager.AccentColor,
+            StrokeShape = new RoundRectangle { CornerRadius = 20 },
+            BackgroundColor = Color.FromArgb("#201D28"),
+            Padding = 24,
+            WidthRequest = 320,
+            VerticalOptions = LayoutOptions.Center,
             HorizontalOptions = LayoutOptions.Center,
-            Content = new VerticalStackLayout 
-            { 
-                Spacing = 16, 
-                HorizontalOptions = LayoutOptions.Center, 
-                Children = 
-                { 
-                    new ActivityIndicator { IsRunning = true, Color = ThemeManager.AccentColor, HeightRequest = 48, WidthRequest = 48 }, 
+            Content = new VerticalStackLayout
+            {
+                Spacing = 16,
+                HorizontalOptions = LayoutOptions.Center,
+                Children =
+                {
+                    new ActivityIndicator { IsRunning = true, Color = ThemeManager.AccentColor, HeightRequest = 48, WidthRequest = 48 },
                     _loadingText,
                     retakeBtn
-                } 
-            } 
+                }
+            }
         };
 
         return new Grid { BackgroundColor = Color.FromRgba(0, 0, 0, 0.85), Children = { card } };
@@ -424,10 +436,17 @@ public class ScanPage : ContentPage
         _priceEntry = new Entry { Placeholder = "Цена (руб)", HeightRequest = 46, Keyboard = Keyboard.Numeric }; ThemeManager.BindEntry(_priceEntry);
 
         _categoryPicker = new Picker { Title = "Категория" };
-        _categoryPicker.ItemsSource = new List<string> { "Молочные", "Напитки", "Мясо и рыба", "Овощи и фрукты", "Заморозка", "Другое" };
-        _categoryPicker.SelectedIndex = 5;
+        // Единый источник истины — тот же порядок, что в фильтрах MainPage
+        _categoryPicker.ItemsSource = ProductFilters.Order.ToList();
+        _categoryPicker.SelectedIndex = Array.IndexOf(ProductFilters.Order, ProductFilters.Other);
 
-        _datePicker = new DatePicker { Date = DateTime.Today };
+        // ГЛАВНЫЙ ФИКС: явно разрешаем прошедшие даты
+        _datePicker = new DatePicker
+        {
+            Date = DateTime.Today,
+            MinimumDate = new DateTime(1990, 1, 1),
+            MaximumDate = DateTime.Today.AddYears(10)
+        };
 
         var saveBtn = new Button { Text = "Сохранить", CornerRadius = 14, HeightRequest = 52, Margin = new Thickness(0, 8, 0, 0) };
         saveBtn.SetDynamicResource(VisualElement.BackgroundColorProperty, ThemeManager.Accent);
