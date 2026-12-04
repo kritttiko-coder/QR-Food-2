@@ -26,8 +26,8 @@ public class StorePage : ContentPage
     private Controls.MiniMapView? _miniMap;
     private Location? _currentLocation;
     
-    // Для кнопки обновления
     private Image _refreshIcon = null!;
+    private bool _isLoadingLocation = false; // Защита от двойных вызовов
 
     private List<ShoppingItem> _shoppingItems = new();
     private IReadOnlyList<NearbyStore> _nearbyStores = Array.Empty<NearbyStore>();
@@ -44,20 +44,29 @@ public class StorePage : ContentPage
     public StorePage(ProductRepository repo)
     {
         _repo = repo;
-        _storeService = IPlatformApplication.Current?.Services.GetService<StoreService>()
-            ?? new StoreService();
+        _storeService = IPlatformApplication.Current?.Services.GetService<StoreService>() ?? new StoreService();
         _priceService = IPlatformApplication.Current?.Services.GetService<PriceService>();
 
         _storeSearch = IPlatformApplication.Current?.Services.GetService<StoreSearchService>()
-            ?? new StoreSearchService(
-                Enumerable.Empty<IPlacesProvider>(),
-                new PlacesCache());
+            ?? new StoreSearchService(Enumerable.Empty<IPlacesProvider>(), new PlacesCache());
 
         Title = Loc.T("StoreTitle");
         ThemeManager.BindPage(this);
         LoadShoppingList();
         ThemeManager.Apply();
         BuildUI();
+    }
+
+    // === ЗАГРУЗКА ПЕРЕНЕСЕНА СЮДА ===
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        
+        // Загружаем локацию только если она еще не загружена или была ошибка
+        if (_currentLocation == null && !_isLoadingLocation)
+        {
+            await LoadLocationAndStoresAsync();
+        }
     }
 
     private void LoadShoppingList()
@@ -137,7 +146,7 @@ public class StorePage : ContentPage
             ColumnSpacing = 10, HeightRequest = 590
         };
 
-        // Левая панель — список покупок
+        // Левая панель
         _shopItemsContainer = new VerticalStackLayout { Spacing = 17 };
         var shoppingHeader = new HorizontalStackLayout { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
         shoppingHeader.Children.Add(CreateTintedIcon("icon_basket.png", 23));
@@ -174,9 +183,13 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#12111E"),
             Padding = new Thickness(12), Content = leftContent
         };
+        
+        // НЕОНОВОЕ СВЕЧЕНИЕ ДЛЯ ЛЕВОЙ ПАНЕЛИ
+        leftPanel.Shadow = new Shadow { Brush = new SolidColorBrush(Color.FromArgb("#B66AFF")), Offset = new Point(0, 0), Radius = 15, Opacity = 0.3f };
+        
         mainGrid.Add(leftPanel, 0, 0);
 
-        // Правая колонка — карта + магазины
+        // Правая колонка
         var rightGrid = new Grid
         {
             RowDefinitions = { new RowDefinition(new GridLength(1.45, GridUnitType.Star)), new RowDefinition(new GridLength(1, GridUnitType.Star)) },
@@ -188,10 +201,8 @@ public class StorePage : ContentPage
         var mapContainer = new Border { StrokeThickness = 1, Stroke = Color.FromArgb("#29253A"), StrokeShape = new RoundRectangle { CornerRadius = 20 }, Content = _miniMap };
         rightGrid.Add(mapContainer, 0, 0);
 
-        // === БЛОК МАГАЗИНОВ С КНОПКОЙ ОБНОВЛЕНИЯ ===
         _storesListLayout = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Fill };
 
-        // Заголовок и кнопка
         var storesHeaderGrid = new Grid
         {
             ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
@@ -223,6 +234,10 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#151321"),
             Content = new ScrollView { Content = storesContainer, VerticalScrollBarVisibility = ScrollBarVisibility.Never }
         };
+        
+        // НЕОНОВОЕ СВЕЧЕНИЕ ДЛЯ ПАНЕЛИ МАГАЗИНОВ
+        storesPanel.Shadow = new Shadow { Brush = new SolidColorBrush(Color.FromArgb("#B66AFF")), Offset = new Point(0, 0), Radius = 15, Opacity = 0.3f };
+
         rightGrid.Add(storesPanel, 0, 1);
         mainGrid.Add(rightGrid, 1, 0);
 
@@ -264,7 +279,6 @@ public class StorePage : ContentPage
         Content = _rootGrid;
 
         RenderShoppingList();
-        _ = LoadLocationAndStoresAsync();
     }
 
     private Image CreateTintedIcon(string source, double size)
@@ -276,16 +290,18 @@ public class StorePage : ContentPage
 
     private Border CreateOutlineButton(string text, Color color)
     {
-        return new Border
+        var border = new Border
         {
             Stroke = color.WithAlpha(0.65f), StrokeThickness = 1,
             StrokeShape = new RoundRectangle { CornerRadius = 13 },
             BackgroundColor = Color.FromArgb("#171522"), HeightRequest = 48, Padding = new Thickness(3, 0),
             Content = new Label { Text = text, TextColor = color, FontSize = 13, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation }
         };
+        // ЛЕГКИЙ НЕОН ДЛЯ КНОПОК
+        border.Shadow = new Shadow { Brush = new SolidColorBrush(color), Offset = new Point(0, 0), Radius = 8, Opacity = 0.4f };
+        return border;
     }
 
-    // === ЛОГИКА ОБНОВЛЕНИЯ ===
     private async Task ForceRefreshStoresAsync()
     {
         if (_currentLocation == null)
@@ -296,14 +312,11 @@ public class StorePage : ContentPage
 
         try
         {
-            // Визуально показываем, что идет загрузка
             _refreshIcon.Rotation = 0;
             await _refreshIcon.RotateTo(360, 1000, Easing.CubicInOut); 
 
-            // Очищаем кэш в StoreSearchService
             await _storeSearch.ClearCacheAsync();
 
-            // Запрашиваем магазины заново, пропуская кэш
             _nearbyStores = await _storeSearch.FindAsync(
                 _currentLocation.Latitude,
                 _currentLocation.Longitude,
@@ -320,6 +333,9 @@ public class StorePage : ContentPage
 
     private async Task LoadLocationAndStoresAsync()
     {
+        if (_isLoadingLocation) return;
+        _isLoadingLocation = true;
+
         try
         {
             var userLocation = await _storeService.GetCurrentLocationAsync();
@@ -345,6 +361,10 @@ public class StorePage : ContentPage
             _locText.Text = "Ошибка загрузки";
             _nearbyStores = Array.Empty<NearbyStore>();
             MainThread.BeginInvokeOnMainThread(RenderStores);
+        }
+        finally
+        {
+            _isLoadingLocation = false;
         }
     }
 
@@ -605,10 +625,12 @@ public class StorePage : ContentPage
         if (Content == null) return;
         Content.GestureRecognizers.Clear();
 
+        // СВАЙП ВЛЕВО -> Статистика (индекс 3)
         var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
-        swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(2, _repo);
+        swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(3, _repo);
         Content.GestureRecognizers.Add(swipeL);
 
+        // СВАЙП ВПРАВО -> Главная (индекс 0)
         var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right };
         swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(0, _repo);
         Content.GestureRecognizers.Add(swipeR);
