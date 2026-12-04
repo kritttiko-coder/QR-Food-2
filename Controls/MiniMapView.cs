@@ -8,6 +8,9 @@ public sealed class MiniMapView : ContentView
     private WebView? _web;
     private readonly IReadOnlyList<IMapProvider> _providers;
     private readonly Border _container;
+    
+    // Запоминаем последний запрос, чтобы не перезагружать WebView без надобности
+    private string _lastHtml = "";
 
     public MiniMapView(IReadOnlyList<IMapProvider> providers)
     {
@@ -28,13 +31,6 @@ public sealed class MiniMapView : ContentView
     {
         try
         {
-            // Ленивая инициализация WebView
-            if (_web == null)
-            {
-                _web = new WebView();
-                _container.Content = _web;
-            }
-
             var preferred = MapConfig.Preferred;
             var p = _providers.FirstOrDefault(x => x.Type == preferred && x.IsConfigured)
                  ?? _providers.FirstOrDefault(x => x.Type == MapProviderType.Osm && x.IsConfigured)
@@ -52,18 +48,35 @@ public sealed class MiniMapView : ContentView
                 return;
             }
 
-            _web.Source = new HtmlWebViewSource { Html = p.BuildMapHtml(lat, lng, zoom, markers) };
+            var newHtml = p.BuildMapHtml(lat, lng, zoom, markers);
+
+            // Если HTML не изменился (те же координаты и метки), ничего не делаем — предотвращаем краш
+            if (newHtml == _lastHtml && _web != null) return;
+            _lastHtml = newHtml;
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_web == null)
+                {
+                    _web = new WebView();
+                    _container.Content = _web;
+                }
+                _web.Source = new HtmlWebViewSource { Html = newHtml };
+            });
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[MiniMapView] Error: {ex.Message}");
-            _container.Content = new Label 
-            { 
-                Text = "Ошибка загрузки карты", 
-                TextColor = Colors.Gray, 
-                HorizontalOptions = LayoutOptions.Center, 
-                VerticalOptions = LayoutOptions.Center 
-            };
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _container.Content = new Label 
+                { 
+                    Text = "Ошибка загрузки карты", 
+                    TextColor = Colors.Gray, 
+                    HorizontalOptions = LayoutOptions.Center, 
+                    VerticalOptions = LayoutOptions.Center 
+                };
+            });
         }
     }
 }
