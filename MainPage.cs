@@ -4,6 +4,7 @@ using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 using CommunityToolkit.Maui.Behaviors;
 using Microsoft.Maui.Layouts;
+using FoodExpiryApp.Services;
 
 namespace FoodExpiryApp;
 
@@ -148,7 +149,7 @@ public class MainPage : ContentPage
             .Select(ProductFilters.GetCategory)
             .Where(c => !string.IsNullOrWhiteSpace(c) && c != ProductFilters.Other)
             .Distinct()
-            .OrderBy(c => Array.IndexOf(ProductFilters.Order, c))
+            .OrderBy(ProductFilters.SortIndex)
             .ToList();
 
         foreach (var cat in categories)
