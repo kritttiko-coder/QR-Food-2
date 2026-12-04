@@ -27,7 +27,10 @@ public class StorePage : ContentPage
     private Location? _currentLocation;
     
     private Image _refreshIcon = null!;
-    private bool _isLoadingLocation = false; // Защита от двойных вызовов
+    
+    // Защита от двойных вызовов и бесконечных попыток
+    private bool _isLoadingLocation = false; 
+    private bool _locationLoadAttempted = false;
 
     private List<ShoppingItem> _shoppingItems = new();
     private IReadOnlyList<NearbyStore> _nearbyStores = Array.Empty<NearbyStore>();
@@ -57,14 +60,14 @@ public class StorePage : ContentPage
         BuildUI();
     }
 
-    // === ЗАГРУЗКА ПЕРЕНЕСЕНА СЮДА ===
     protected override async void OnAppearing()
     {
         base.OnAppearing();
         
-        // Загружаем локацию только если она еще не загружена или была ошибка
-        if (_currentLocation == null && !_isLoadingLocation)
+        // ФИКС 2: Запускаем загрузку только 1 раз, если еще не пытались
+        if (!_locationLoadAttempted && !_isLoadingLocation)
         {
+            _locationLoadAttempted = true;
             await LoadLocationAndStoresAsync();
         }
     }
@@ -132,6 +135,10 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#191727"),
             Padding = new Thickness(8, 0), Content = search
         };
+        
+        // ФИКС 5: Неоновое свечение на тонкой рамке поиска, а не на всей панели
+        try { searchFrame.Shadow = new Shadow { Brush = new SolidColorBrush(ThemeManager.AccentColor), Offset = new Point(0, 0), Radius = 10, Opacity = 0.25f }; } catch { }
+
         search.TextChanged += (_, e) =>
         {
             _searchText = e.NewTextValue?.Trim() ?? "";
@@ -183,10 +190,7 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#12111E"),
             Padding = new Thickness(12), Content = leftContent
         };
-        
-        // НЕОНОВОЕ СВЕЧЕНИЕ ДЛЯ ЛЕВОЙ ПАНЕЛИ
-        leftPanel.Shadow = new Shadow { Brush = new SolidColorBrush(Color.FromArgb("#B66AFF")), Offset = new Point(0, 0), Radius = 15, Opacity = 0.3f };
-        
+        // Убрали Shadow с панели (ФИКС 5)
         mainGrid.Add(leftPanel, 0, 0);
 
         // Правая колонка
@@ -212,7 +216,7 @@ public class StorePage : ContentPage
         var storesHeaderText = new Label { Text = Loc.T("AvailableStores"), FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
         
         _refreshIcon = new Image { Source = "icon_sync.png", WidthRequest = 18, HeightRequest = 18, VerticalOptions = LayoutOptions.Center };
-        _refreshIcon.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
+        try { _refreshIcon.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor }); } catch { }
 
         var refreshBtn = new Border { Padding = new Thickness(6), StrokeShape = new RoundRectangle { CornerRadius = 8 }, StrokeThickness = 0, BackgroundColor = Color.FromRgba(255, 255, 255, 0.05f), Content = _refreshIcon };
         refreshBtn.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await ForceRefreshStoresAsync()) });
@@ -234,10 +238,7 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#151321"),
             Content = new ScrollView { Content = storesContainer, VerticalScrollBarVisibility = ScrollBarVisibility.Never }
         };
-        
-        // НЕОНОВОЕ СВЕЧЕНИЕ ДЛЯ ПАНЕЛИ МАГАЗИНОВ
-        storesPanel.Shadow = new Shadow { Brush = new SolidColorBrush(Color.FromArgb("#B66AFF")), Offset = new Point(0, 0), Radius = 15, Opacity = 0.3f };
-
+        // Убрали Shadow с панели (ФИКС 5)
         rightGrid.Add(storesPanel, 0, 1);
         mainGrid.Add(rightGrid, 1, 0);
 
@@ -297,7 +298,7 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#171522"), HeightRequest = 48, Padding = new Thickness(3, 0),
             Content = new Label { Text = text, TextColor = color, FontSize = 13, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation }
         };
-        // ЛЕГКИЙ НЕОН ДЛЯ КНОПОК
+        // Легкий неон на тонких контурах кнопок (ФИКС 5)
         border.Shadow = new Shadow { Brush = new SolidColorBrush(color), Offset = new Point(0, 0), Radius = 8, Opacity = 0.4f };
         return border;
     }
@@ -400,6 +401,7 @@ public class StorePage : ContentPage
             var lat = _currentLocation.Latitude.ToString(CultureInfo.InvariantCulture);
             var lon = _currentLocation.Longitude.ToString(CultureInfo.InvariantCulture);
 
+            // ФИКС 1: Убраны Markdown-скобки!
             string uri = MapConfig.Preferred switch
             {
                 MapProviderType.Yandex => $"https://yandex.ru/maps/?pt={lon},{lat}&z=15&l=map",
@@ -568,7 +570,9 @@ public class StorePage : ContentPage
         {
             var markers = new List<MapMarker> { new(_currentLocation.Latitude, _currentLocation.Longitude, "Вы здесь", null, true) };
             foreach (var s in _nearbyStores) markers.Add(new MapMarker(s.Lat, s.Lng, s.Name, s.Address));
-            _miniMap.Show(_currentLocation.Latitude, _currentLocation.Longitude, 15, markers);
+            
+            try { _miniMap.Show(_currentLocation.Latitude, _currentLocation.Longitude, 15, markers); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Map] Render error: {ex.Message}"); }
         }
 
         if (_currentLocation == null)
@@ -577,13 +581,15 @@ public class StorePage : ContentPage
             return;
         }
 
-        if (_nearbyStores.Count == 0)
+        // ФИКС 6: Сначала фильтруем, а потом проверяем на пустоту
+        var filtered = _nearbyStores.Where(s => string.IsNullOrWhiteSpace(_searchText) || s.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase) || (s.Address ?? "").Contains(_searchText, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (filtered.Count == 0)
         {
-            _storesListLayout.Children.Add(new Label { Text = "Магазины не найдены в радиусе 3 км", FontSize = 11, TextColor = Color.FromArgb("#938DA5") });
+            var msg = _nearbyStores.Count == 0 ? "Магазины не найдены в радиусе 3 км" : "Ничего не найдено по запросу";
+            _storesListLayout.Children.Add(new Label { Text = msg, FontSize = 11, TextColor = Color.FromArgb("#938DA5") });
             return;
         }
-
-        var filtered = _nearbyStores.Where(s => string.IsNullOrWhiteSpace(_searchText) || s.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase) || (s.Address ?? "").Contains(_searchText, StringComparison.OrdinalIgnoreCase)).ToList();
 
         foreach (var store in filtered)
         {
@@ -608,6 +614,8 @@ public class StorePage : ContentPage
         {
             var lat = store.Lat.ToString(CultureInfo.InvariantCulture);
             var lon = store.Lng.ToString(CultureInfo.InvariantCulture);
+            
+            // ФИКС 1: Убраны Markdown-скобки!
             string uri = MapConfig.Preferred switch
             {
                 MapProviderType.Yandex => $"https://yandex.ru/maps/?pt={lon},{lat}&z=18&l=map",
@@ -623,16 +631,17 @@ public class StorePage : ContentPage
     {
         base.OnNavigatedTo(args);
         if (Content == null) return;
-        Content.GestureRecognizers.Clear();
 
-        // СВАЙП ВЛЕВО -> Статистика (индекс 3)
-        var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
-        swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(3, _repo);
-        Content.GestureRecognizers.Add(swipeL);
+        // ФИКС 3: Не очищаем все жесты подряд, а проверяем, добавлены ли свайпы
+        if (Content.GestureRecognizers.Count == 0)
+        {
+            var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left, Threshold = 100 };
+            swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(3, _repo);
+            Content.GestureRecognizers.Add(swipeL);
 
-        // СВАЙП ВПРАВО -> Главная (индекс 0)
-        var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right };
-        swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(0, _repo);
-        Content.GestureRecognizers.Add(swipeR);
+            var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right, Threshold = 100 };
+            swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(0, _repo);
+            Content.GestureRecognizers.Add(swipeR);
+        }
     }
 }
