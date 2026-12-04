@@ -14,7 +14,6 @@ public class ScanPage : ContentPage
     private readonly ProductRepository _repo;
     private readonly DataMatrixCaptureService _dm = new();
     private readonly ExpiryOcrService _ocr = new();
-    private readonly OpenFoodFactsClient _off = new();
 
     private string? _gtin, _serial;
     private byte[]? _expiryPhoto;
