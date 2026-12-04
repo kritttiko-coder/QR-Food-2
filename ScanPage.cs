@@ -200,89 +200,100 @@ public class ScanPage : ContentPage
     }
 
     private async Task ProcessAsync()
+{
+    DateTime? expiry = null;
+    try
     {
-        DateTime? expiry = null;
-        try
+        if (_expiryPhoto != null)
         {
-            if (_expiryPhoto != null)
+            var ocrTask = _ocr.ReadFromPhotoAsync(_expiryPhoto);
+            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(30));
+            var completedTask = await Task.WhenAny(ocrTask, timeoutTask);
+
+            if (completedTask == timeoutTask)
             {
-                // Тайм-аут на OCR (30 секунд)
-                var ocrTask = _ocr.ReadFromPhotoAsync(_expiryPhoto);
-                var timeoutTask = Task.Delay(TimeSpan.FromSeconds(30));
-                var completedTask = await Task.WhenAny(ocrTask, timeoutTask);
-
-                if (completedTask == timeoutTask)
-                {
-                    await DisplayAlert("Тайм-аут", "Не удалось распознать дату за 30 секунд. Попробуйте сфотографировать еще раз.", "OK");
-                    _phase = ScanPhase.AwaitingPhoto;
-                    UpdateVisibility();
-                    return;
-                }
-
-                expiry = await ocrTask;
+                await DisplayAlert("Тайм-аут", "Не удалось распознать дату за 30 секунд.", "OK");
+                _phase = ScanPhase.AwaitingPhoto;
+                UpdateVisibility();
+                return;
             }
+            expiry = await ocrTask;
         }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"OCR Error: {ex.Message}");
-        }
-
-        ProductInfo? info = null;
-        if (!string.IsNullOrEmpty(_gtin)) info = await _off.TryGetByGtinAsync(_gtin);
-
-        string? localPath = null;
-        if (info?.ImageUrl != null && !string.IsNullOrEmpty(_serial))
-        {
-            var imgService = IPlatformApplication.Current!.Services.GetService<ProductImageService>();
-            if (imgService != null) localPath = await imgService.DownloadToCacheAsync(info.ImageUrl, _serial);
-        }
-
-        _current = new Product
-        {
-            Name = info?.Name ?? "", // Будет пустым, если OFF не знает товар
-            Brand = info?.Brand ?? "",
-            Volume = info?.Volume ?? "",
-            Barcode = _gtin ?? "",
-            Gtin = _gtin,
-            Serial = _serial,
-            ExpiryDate = expiry ?? DateTime.Today, // Если OCR не нашел, ставим сегодня (пользователь поправит)
-            RemoteImageUrl = info?.ImageUrl,
-            LocalImagePath = localPath
-        };
-
-        _nameEntry.Text = _current.Name;
-        _brandEntry.Text = _current.Brand;
-        _volumeEntry.Text = _current.Volume;
-        _datePicker.Date = _current.ExpiryDate;
-
-        if (info == null && !string.IsNullOrEmpty(_gtin))
-        {
-            _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Товар не найден в базе. Введите название вручную.";
-        }
-        else if (expiry == null)
-        {
-            _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Дата не распознана, установите вручную.";
-        }
-        else
-        {
-            _gtinLabel.Text = $"Код: {_gtin}";
-        }
-
-        if (_current.HasLocalImage)
-        {
-            _productImage.Source = ImageSource.FromFile(_current.LocalImagePath);
-            _productImage.IsVisible = true;
-            _noPhotoLabel.IsVisible = false;
-        }
-        else
-        {
-            _productImage.IsVisible = false;
-            _noPhotoLabel.IsVisible = true;
-        }
-
-        _phase = ScanPhase.Confirming;
-        UpdateVisibility();
     }
+    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"OCR Error: {ex.Message}"); }
+
+    ProductInfo? info = null;
+    
+    if (!string.IsNullOrEmpty(_gtin))
+    {
+        _loadingText.Text = "Ищем в открытых базах...";
+        
+        // 1. Пробуем найти в 4 базах Open*Facts
+        var factsClient = IPlatformApplication.Current!.Services.GetService<OpenFactsClient>();
+        if (factsClient != null) info = await factsClient.TryGetByGtinAsync(_gtin);
+
+        // 2. Если не нашли - парсим поисковик
+        if (info == null)
+        {
+            _loadingText.Text = "Ищем в магазинах...";
+            var webSearch = IPlatformApplication.Current!.Services.GetService<WebSearchParser>();
+            if (webSearch != null) info = await webSearch.SearchAsync(_gtin);
+        }
+    }
+
+    string? localPath = null;
+    if (info?.ImageUrl != null && !string.IsNullOrEmpty(_serial))
+    {
+        var imgService = IPlatformApplication.Current!.Services.GetService<ProductImageService>();
+        if (imgService != null) localPath = await imgService.DownloadToCacheAsync(info.ImageUrl, _serial);
+    }
+
+    _current = new Product
+    {
+        Name = info?.Name ?? "", 
+        Brand = info?.Brand ?? "",
+        Volume = info?.Volume ?? "",
+        Barcode = _gtin ?? "",
+        Gtin = _gtin,
+        Serial = _serial,
+        ExpiryDate = expiry ?? DateTime.Today,
+        RemoteImageUrl = info?.ImageUrl,
+        LocalImagePath = localPath
+    };
+
+    _nameEntry.Text = _current.Name;
+    _brandEntry.Text = _current.Brand;
+    _volumeEntry.Text = _current.Volume;
+    _datePicker.Date = _current.ExpiryDate;
+
+    if (string.IsNullOrWhiteSpace(_current.Name))
+    {
+        _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Товар не найден, введите название вручную.";
+    }
+    else if (expiry == null)
+    {
+        _gtinLabel.Text = $"Код: {_gtin}\n⚠️ Дата не распознана, установите вручную.";
+    }
+    else
+    {
+        _gtinLabel.Text = $"Код: {_gtin}";
+    }
+
+    if (_current.HasLocalImage)
+    {
+        _productImage.Source = ImageSource.FromFile(_current.LocalImagePath);
+        _productImage.IsVisible = true;
+        _noPhotoLabel.IsVisible = false;
+    }
+    else
+    {
+        _productImage.IsVisible = false;
+        _noPhotoLabel.IsVisible = true;
+    }
+
+    _phase = ScanPhase.Confirming;
+    UpdateVisibility();
+}
 
     private async void OnSave(object? s, EventArgs e)
     {
