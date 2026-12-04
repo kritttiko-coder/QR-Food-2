@@ -24,7 +24,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<Services.ProductImageService>();
         builder.Services.AddSingleton<Services.DataMatrixCaptureService>();
         builder.Services.AddSingleton<Services.ExpiryOcrService>();
-        builder.Services.AddSingleton<Services.OpenFoodFactsClient>();
+        builder.Services.AddSingleton<Services.OpenFactsClient>();
+        builder.Services.AddSingleton<Services.WebSearchParser>();
         builder.Services.AddSingleton<Services.PriceService>();
         builder.Services.AddSingleton<Services.StoreService>();
 
