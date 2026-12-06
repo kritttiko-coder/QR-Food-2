@@ -64,11 +64,12 @@ public class DonutChartDrawable : IDrawable
         float total = validValues.Sum();
 
         if (validValues.Length == 0 || total <= 0 || Colors == null || Colors.Length == 0)
-        {
-            canvas.StrokeColor = BackgroundColor.WithAlpha(0.9f);
-            canvas.StrokeSize = Math.Max(8, radius * 0.22f);
-            canvas.DrawCircle(cx, cy, radius - canvas.StrokeSize / 2);
-
+{
+    canvas.StrokeColor = BackgroundColor.WithAlpha(0.9f);
+    float strokeSize = Math.Max(8, radius * 0.22f);
+    canvas.StrokeSize = strokeSize;
+    canvas.DrawCircle(cx, cy, radius - strokeSize / 2);
+    
             canvas.FontSize = 11;
             canvas.FontColor = Microsoft.Maui.Graphics.Colors.Gray;
             canvas.DrawString(EmptyMessage, cx - radius, cy - 9, radius * 2, 18,
