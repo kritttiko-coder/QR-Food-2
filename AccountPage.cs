@@ -136,7 +136,7 @@ public class AccountPage : ContentPage
         ThemeManager.Apply();
     }
 
-    private void AddSwipeNavigation(VisualElement element, SwipeDirection direction, int targetTab)
+    private void AddSwipeNavigation(View element, SwipeDirection direction, int targetTab)
     {
         var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
         swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, _repo);
