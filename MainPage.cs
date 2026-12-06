@@ -17,7 +17,7 @@ public class MainPage : ContentPage
     private readonly FlexLayout filtersLayout = new() { Direction = FlexDirection.Row, Wrap = FlexWrap.Wrap, Margin = new Thickness(0, -4, 0, 0) };
 
     private int density;
-    private int sortMode;            // 0 = A-Z (icon_default), 1 = by expiry (icon_calculator)
+    private int sortMode;            // 0 = A-Z (icon_default), 1 = by expiry (icon_calendar)
     private string? categoryFilter;  // null = все
     private List<Product> all = new();
     private Image? densityImage;
@@ -39,14 +39,14 @@ public class MainPage : ContentPage
         ThemeManager.BindText(countLabel, secondary: true);
         var header = new VerticalStackLayout { Spacing = 5, Children = { title, countLabel } };
 
-        // ---- Плотность (НЕ ТРОГАЕМ иконки) ----
+        // ---- Плотность ----
         densityImage = new Image { WidthRequest = 28, HeightRequest = 28 };
         UpdateDensityIcon();
         densityImage.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
         var densityButton = CreateIconButtonWithImage(densityImage);
         densityButton.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => { density = (density + 1) % 3; UpdateDensityIcon(); Render(); }) });
 
-        // ---- Сортировка (картинки icon_default / icon_calculator) ----
+        // ---- Сортировка ----
         sortImage = new Image { WidthRequest = 28, HeightRequest = 28 };
         UpdateSortIcon();
         sortImage.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
@@ -89,24 +89,23 @@ public class MainPage : ContentPage
 
         var content = new VerticalStackLayout { Padding = new Thickness(18, 22, 18, 24), Spacing = 18, Children = { top, searchFrame, filtersLayout, actions, cards } };
         var mainGrid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) } };
-        mainGrid.Add(new ScrollView { Content = content }, 0, 0);
+        var scroll = new ScrollView { Content = content };
+        mainGrid.Add(scroll, 0, 0);
         mainGrid.Add(new BottomNavBar(0, repo), 0, 1);
 
         Content = mainGrid;
+        
+        // ФИКС: Свайп только на корневом Grid, убрали с scroll
+        AddSwipeNavigation(mainGrid, SwipeDirection.Left, 1);
+        
         ThemeManager.Apply();
     }
 
-    protected override void OnNavigatedTo(NavigatedToEventArgs args)
+    private void AddSwipeNavigation(VisualElement element, SwipeDirection direction, int targetTab)
     {
-        base.OnNavigatedTo(args);
-        if (Content == null) return;
-        Content.GestureRecognizers.Clear();
-        var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
-        swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(3, repo);
-        Content.GestureRecognizers.Add(swipeL);
-        var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right };
-        swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(1, repo);
-        Content.GestureRecognizers.Add(swipeR);
+        var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
+        swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, repo);
+        element.GestureRecognizers.Add(swipe);
     }
 
     private Border CreateActionButton(string icon, string text, Color bg, Color textColor)
@@ -205,7 +204,6 @@ public class MainPage : ContentPage
             cards.Children.Add(empty); return;
         }
 
-        // Сортировка групп — независима от плотности
         IEnumerable<IGrouping<string, Product>> groups = filtered.GroupBy(p => p.GroupKey);
         if (sortMode == 0)
             groups = groups.OrderBy(g => g.First().Name ?? "", StringComparer.OrdinalIgnoreCase);
@@ -250,8 +248,8 @@ public class MainPage : ContentPage
         };
         ThemeManager.BindText(details, secondary: true);
 
-        // Цена — та же, что на вкладке магазина
-        var totalPrice = items.Sum(i => i.Price);
+        // ФИКС: Берем EffectivePrice
+        var totalPrice = items.Sum(i => i.EffectivePrice);
         var priceLabel = new Label
         {
             Text = totalPrice > 0 ? $"{totalPrice:N0} ₽" : "",
@@ -261,7 +259,6 @@ public class MainPage : ContentPage
             IsVisible = totalPrice > 0
         };
 
-        // Сроки годности — единый Label с FormattedText, чтобы не обрезались буквы
         var expiryFormatted = new FormattedString();
         foreach (var item in items)
         {
@@ -287,7 +284,6 @@ public class MainPage : ContentPage
         textContent.Children.Add(priceLabel);
         textContent.Children.Add(expiryLabels);
 
-        // ---- Кнопки карточки (не трогаем размер/позиции) ----
         var accent = ThemeManager.AccentColor;
         var btnStyle = new Action<Border>(b =>
         {
@@ -375,17 +371,17 @@ public class MainPage : ContentPage
         return border;
     }
 
-    // ================== ИКОНКИ / СТИЛИ ==================
     private void UpdateDensityIcon()
     {
         if (densityImage == null) return;
         densityImage.Source = density switch { 0 => "icon_layout_2.png", 1 => "icon_layout_3.png", 2 => "icon_layout_4.png", _ => "icon_layout_2.png" };
     }
 
+    // ФИКС: Заменили icon_calendar на icon_calculator
     private void UpdateSortIcon()
     {
         if (sortImage == null) return;
-        sortImage.Source = sortMode == 0 ? "icon_default.png" : "icon_calendar.png";
+        sortImage.Source = sortMode == 0 ? "icon_default.png" : "icon_calculator.png";
     }
 
     private View CreatePlaceholderIcon(double size)
