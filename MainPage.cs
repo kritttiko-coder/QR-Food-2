@@ -18,7 +18,7 @@ public class MainPage : ContentPage
 
     private int density;
     private int sortMode;            // 0 = A-Z (icon_default), 1 = by expiry (icon_calendar)
-    private string? categoryFilter;  // null = все
+    private string? categoryFilter;  
     private List<Product> all = new();
     private Image? densityImage;
     private Image? sortImage;
@@ -101,7 +101,7 @@ public class MainPage : ContentPage
         ThemeManager.Apply();
     }
 
-    private void AddSwipeNavigation(VisualElement element, SwipeDirection direction, int targetTab)
+    private void AddSwipeNavigation(View element, SwipeDirection direction, int targetTab)
     {
         var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
         swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, repo);
@@ -377,11 +377,11 @@ public class MainPage : ContentPage
         densityImage.Source = density switch { 0 => "icon_layout_2.png", 1 => "icon_layout_3.png", 2 => "icon_layout_4.png", _ => "icon_layout_2.png" };
     }
 
-    // ФИКС: Заменили icon_calendar на icon_calculator
+    
     private void UpdateSortIcon()
     {
         if (sortImage == null) return;
-        sortImage.Source = sortMode == 0 ? "icon_default.png" : "icon_calculator.png";
+        sortImage.Source = sortMode == 0 ? "icon_default.png" : "icon_calendar.png";
     }
 
     private View CreatePlaceholderIcon(double size)
