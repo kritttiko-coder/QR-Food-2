@@ -46,24 +46,66 @@ public class DonutChartDrawable : IDrawable
     public float[] Values { get; set; } = Array.Empty<float>();
     public Color[] Colors { get; set; } = Array.Empty<Color>();
     public Color BackgroundColor { get; set; } = Color.FromArgb("#201D28");
+    public string EmptyMessage { get; set; } = "Нет данных";
 
     public void Draw(ICanvas canvas, RectF dirtyRect)
     {
-        if (Values == null || Values.Length == 0) return;
-        float total = Values.Sum(); if (total == 0) return;
-        float cx = dirtyRect.Center.X, cy = dirtyRect.Center.Y;
-        float r = Math.Min(dirtyRect.Width, dirtyRect.Height) / 2.2f;
-        float ir = r * 0.65f;
-        float start = -90;
+        if (dirtyRect.Width <= 0 || dirtyRect.Height <= 0)
+            return;
 
-        for (int i = 0; i < Values.Length; i++) {
-            float sweep = (Values[i] / total) * 360;
-            canvas.FillColor = Colors[i % Colors.Length];
-            var p = new PathF(); p.MoveTo(cx, cy);
-            p.AddArc(cx - r, cy - r, r * 2, r * 2, start, start + sweep, true); p.Close();
-            canvas.FillPath(p); start += sweep;
+        float cx = dirtyRect.Center.X;
+        float cy = dirtyRect.Center.Y;
+        float radius = Math.Min(dirtyRect.Width, dirtyRect.Height) * 0.43f;
+        float innerRadius = radius * 0.62f;
+
+        var validValues = (Values ?? Array.Empty<float>())
+            .Where(value => float.IsFinite(value) && value > 0)
+            .ToArray();
+        float total = validValues.Sum();
+
+        if (validValues.Length == 0 || total <= 0 || Colors == null || Colors.Length == 0)
+        {
+            canvas.StrokeColor = BackgroundColor.WithAlpha(0.9f);
+            canvas.StrokeSize = Math.Max(8, radius * 0.22f);
+            canvas.DrawCircle(cx, cy, radius - canvas.StrokeSize / 2);
+
+            canvas.FontSize = 11;
+            canvas.FontColor = Microsoft.Maui.Graphics.Colors.Gray;
+            canvas.DrawString(EmptyMessage, cx - radius, cy - 9, radius * 2, 18,
+                HorizontalAlignment.Center, VerticalAlignment.Center);
+            return;
         }
-        canvas.FillColor = BackgroundColor; canvas.FillCircle(cx, cy, ir);
+
+        float startAngle = -90f;
+        for (int i = 0; i < validValues.Length; i++)
+        {
+            float sweepAngle = validValues[i] / total * 360f;
+            if (sweepAngle <= 0)
+                continue;
+
+            canvas.FillColor = Colors[i % Colors.Length];
+            var segment = new PathF();
+            segment.MoveTo(cx, cy);
+            segment.AddArc(
+                cx - radius,
+                cy - radius,
+                radius * 2,
+                radius * 2,
+                startAngle,
+                startAngle + sweepAngle,
+                true);
+            segment.Close();
+            canvas.FillPath(segment);
+            startAngle += sweepAngle;
+        }
+
+        canvas.FillColor = BackgroundColor;
+        canvas.FillCircle(cx, cy, innerRadius);
+
+        canvas.FontSize = 16;
+        canvas.FontColor = Microsoft.Maui.Graphics.Colors.White;
+        canvas.DrawString(((int)total).ToString(), cx - innerRadius, cy - 12,
+            innerRadius * 2, 24, HorizontalAlignment.Center, VerticalAlignment.Center);
     }
 }
 
@@ -83,9 +125,8 @@ public class CostChartDrawable : IDrawable
         canvas.FontSize = 9; canvas.FontColor = Colors.Gray;
         canvas.StrokeSize = 0.5f; canvas.StrokeColor = Colors.Gray.WithAlpha(0.2f);
         
-        // Оси
-        canvas.DrawLine(pl, 0, pl, h); // Y
-        canvas.DrawLine(pl, h, dirtyRect.Width, h); // X
+        canvas.DrawLine(pl, 0, pl, h);
+        canvas.DrawLine(pl, h, dirtyRect.Width, h);
 
         for (int i = 0; i <= 2; i++) {
             float y = h - (i * (h / 2)); float val = (i * (max / 2));
