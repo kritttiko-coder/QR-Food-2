@@ -14,6 +14,7 @@ public class StatisticsPage : ContentPage
     private GraphicsView _lineChartView = null!, _donutChartView = null!, _costChartView = null!;
     private Label _lblCost = null!;
     private VerticalStackLayout _nearestList = null!;
+    private VerticalStackLayout _donutLegend = null!;
     private List<Product> _allProducts = new();
     private int _currentPeriod = 0;
     private Button[] _periodBtns = new Button[3];
@@ -64,16 +65,27 @@ public class StatisticsPage : ContentPage
         content.Children.Add(lineCard);
 
         var donutCard = CreateCard();
-        var donutGrid = new Grid { ColumnDefinitions = { new ColumnDefinition(new GridLength(0.5, GridUnitType.Star)), new ColumnDefinition(new GridLength(0.5, GridUnitType.Star)) } };
-        _donutChartView = new GraphicsView { HeightRequest = 120 };
+        var donutGrid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(new GridLength(1, GridUnitType.Star)),
+                new ColumnDefinition(new GridLength(1, GridUnitType.Star))
+            },
+            ColumnSpacing = 12,
+            MinimumHeightRequest = 160
+        };
+        _donutChartView = new GraphicsView
+        {
+            HeightRequest = 150,
+            WidthRequest = 150,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
+        };
         donutGrid.Add(_donutChartView, 0, 0);
 
-        var legendStack = new VerticalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
-        legendStack.Children.Add(CreateLegendItem(Color.FromArgb("#A978F5"), "Молочные"));
-        legendStack.Children.Add(CreateLegendItem(Color.FromArgb("#3978F6"), "Овощи/Фрукты"));
-        legendStack.Children.Add(CreateLegendItem(Color.FromArgb("#F08A35"), "Мясо/Рыба"));
-        legendStack.Children.Add(CreateLegendItem(Color.FromArgb("#25B99A"), "Напитки"));
-        donutGrid.Add(legendStack, 1, 0);
+        _donutLegend = new VerticalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
+        donutGrid.Add(_donutLegend, 1, 0);
         donutCard.Content = donutGrid;
         content.Children.Add(donutCard);
 
@@ -125,81 +137,86 @@ public class StatisticsPage : ContentPage
         rootGrid.Add(new BottomNavBar(3, _repo), 0, 1);
 
         Content = rootGrid;
+        
+        // ФИКС: Свайпы только на корневом Grid
+        AddSwipeNavigation(rootGrid, SwipeDirection.Left, 4);
+        AddSwipeNavigation(rootGrid, SwipeDirection.Right, 1);
+        
         ThemeManager.Apply();
         await LoadDataAsync();
+        
+        // ФИКС: Принудительная отрисовка диаграмм после загрузки UI
+        _donutChartView.Invalidate();
+        _lineChartView.Invalidate();
     }
 
-    protected override void OnNavigatedTo(NavigatedToEventArgs args)
+    private void AddSwipeNavigation(VisualElement element, SwipeDirection direction, int targetTab)
     {
-        base.OnNavigatedTo(args);
-        if (Content == null) return;
-        Content.GestureRecognizers.Clear();
-
-        var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
-        swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(4, _repo);
-        Content.GestureRecognizers.Add(swipeL);
-
-        var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right };
-        swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(1, _repo);
-        Content.GestureRecognizers.Add(swipeR);
+        var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
+        swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, _repo);
+        element.GestureRecognizers.Add(swipe);
     }
 
     private void UpdateCostDisplay()
-{
-    if (!_costSwitch.IsToggled)
     {
-        _lblCost.Text = $"≈ 0 {new PriceService().CurrencySymbol}";
-        _costChartView.Drawable = null;
+        if (!_costSwitch.IsToggled)
+        {
+            _lblCost.Text = $"≈ 0 {new PriceService().CurrencySymbol}";
+            _costChartView.Drawable = null;
+            _costChartView.Invalidate();
+            return;
+        }
+
+        var priceService = IPlatformApplication.Current!.Services.GetService<PriceService>()!;
+        
+        // ФИКС: Берем EffectivePrice, а не GetPrice
+        double totalCost = _allProducts.Sum(p => p.EffectivePrice);
+        _lblCost.Text = $"≈ {totalCost:N0} {priceService.CurrencySymbol}";
+
+        var costDrawable = new CostChartDrawable { AccentColor = ThemeManager.AccentColor };
+        var labels = new List<string>();
+        var values = new List<float>();
+        DateTime now = AppClock.Now;
+
+        if (_costPeriod == 0) // Неделя
+        {
+            for (int i = 6; i >= 0; i--)
+            {
+                var day = now.AddDays(-i).Date;
+                labels.Add(day.ToString("dd.MM"));
+                // ФИКС: EffectivePrice
+                var dailySum = _allProducts.Where(p => p.CreatedAt.Date == day).Sum(p => p.EffectivePrice);
+                values.Add((float)dailySum);
+            }
+        }
+        else if (_costPeriod == 1) // Месяц
+        {
+            for (int i = 3; i >= 0; i--)
+            {
+                var weekStart = now.AddDays(-i * 7).Date;
+                labels.Add($"Нед {4 - i}");
+                // ФИКС: EffectivePrice
+                var weeklySum = _allProducts.Where(p => p.CreatedAt.Date >= weekStart && p.CreatedAt.Date < weekStart.AddDays(7)).Sum(p => p.EffectivePrice);
+                values.Add((float)weeklySum);
+            }
+        }
+        else // Год
+        {
+            for (int i = 11; i >= 0; i--)
+            {
+                var month = now.AddMonths(-i);
+                labels.Add(month.ToString("MMM"));
+                // ФИКС: EffectivePrice
+                var monthlySum = _allProducts.Where(p => p.CreatedAt.Month == month.Month && p.CreatedAt.Year == month.Year).Sum(p => p.EffectivePrice);
+                values.Add((float)monthlySum);
+            }
+        }
+
+        costDrawable.Values = values.ToArray();
+        costDrawable.Labels = labels.ToArray();
+        _costChartView.Drawable = costDrawable;
         _costChartView.Invalidate();
-        return;
     }
-
-    var priceService = IPlatformApplication.Current!.Services.GetService<PriceService>()!;
-    double totalCost = _allProducts.Sum(p => priceService.GetPrice(p));
-    _lblCost.Text = $"≈ {totalCost:N0} {priceService.CurrencySymbol}";
-
-    var costDrawable = new CostChartDrawable { AccentColor = ThemeManager.AccentColor };
-    var labels = new List<string>();
-    var values = new List<float>();
-    DateTime now = AppClock.Now;
-
-    if (_costPeriod == 0) // Неделя
-    {
-        for (int i = 6; i >= 0; i--)
-        {
-            var day = now.AddDays(-i).Date;
-            labels.Add(day.ToString("dd.MM"));
-            // ✅ Используем CreatedAt
-            var dailySum = _allProducts.Where(p => p.CreatedAt.Date == day).Sum(p => priceService.GetPrice(p));
-            values.Add((float)dailySum);
-        }
-    }
-    else if (_costPeriod == 1) // Месяц
-    {
-        for (int i = 3; i >= 0; i--)
-        {
-            var weekStart = now.AddDays(-i * 7).Date;
-            labels.Add($"Нед {4 - i}");
-            var weeklySum = _allProducts.Where(p => p.CreatedAt.Date >= weekStart && p.CreatedAt.Date < weekStart.AddDays(7)).Sum(p => priceService.GetPrice(p));
-            values.Add((float)weeklySum);
-        }
-    }
-    else // Год
-    {
-        for (int i = 11; i >= 0; i--)
-        {
-            var month = now.AddMonths(-i);
-            labels.Add(month.ToString("MMM"));
-            var monthlySum = _allProducts.Where(p => p.CreatedAt.Month == month.Month && p.CreatedAt.Year == month.Year).Sum(p => priceService.GetPrice(p));
-            values.Add((float)monthlySum);
-        }
-    }
-
-    costDrawable.Values = values.ToArray();
-    costDrawable.Labels = labels.ToArray();
-    _costChartView.Drawable = costDrawable;
-    _costChartView.Invalidate();
-}
 
     private async Task LoadDataAsync()
     {
@@ -222,43 +239,37 @@ public class StatisticsPage : ContentPage
         _lblExpired.Text = filtered.Count(p => p.ExpiryDate < now).ToString();
 
         // --- ЛИНЕЙНЫЙ ГРАФИК ---
-var lineDrawable = new LineChartDrawable { AccentColor = ThemeManager.AccentColor };
-var lineLabels = new List<string>();
-var lineValues = new List<float>();
+        var lineDrawable = new LineChartDrawable { AccentColor = ThemeManager.AccentColor };
+        var lineLabels = new List<string>();
+        var lineValues = new List<float>();
 
-if (_currentPeriod == 0) // Неделя
-{
-    for (int i = 6; i >= 0; i--)
-    {
-        var day = now.AddDays(-i).Date;
-        lineLabels.Add(day.ToString("dd.MM"));
-        
-        lineValues.Add(_allProducts.Count(p => p.CreatedAt.Date == day));
-    }
-}
-else if (_currentPeriod == 1) // Месяц
-{
-    for (int i = 3; i >= 0; i--)
-    {
-        var weekStart = now.AddDays(-i * 7).Date;
-        lineLabels.Add($"Нед {4 - i}");
-        lineValues.Add(_allProducts.Count(p => p.CreatedAt.Date >= weekStart && p.CreatedAt.Date < weekStart.AddDays(7)));
-    }
-}
-else // Год
-{
-    for (int i = 11; i >= 0; i--)
-    {
-        var month = now.AddMonths(-i);
-        lineLabels.Add(month.ToString("MMM"));
-        lineValues.Add(_allProducts.Count(p => p.CreatedAt.Month == month.Month && p.CreatedAt.Year == month.Year));
-    }
-}
-
-lineDrawable.Values = lineValues.ToArray();
-lineDrawable.Labels = lineLabels.ToArray();
-_lineChartView.Drawable = lineDrawable;
-_lineChartView.Invalidate();
+        if (_currentPeriod == 0) // Неделя
+        {
+            for (int i = 6; i >= 0; i--)
+            {
+                var day = now.AddDays(-i).Date;
+                lineLabels.Add(day.ToString("dd.MM"));
+                lineValues.Add(_allProducts.Count(p => p.CreatedAt.Date == day));
+            }
+        }
+        else if (_currentPeriod == 1) // Месяц
+        {
+            for (int i = 3; i >= 0; i--)
+            {
+                var weekStart = now.AddDays(-i * 7).Date;
+                lineLabels.Add($"Нед {4 - i}");
+                lineValues.Add(_allProducts.Count(p => p.CreatedAt.Date >= weekStart && p.CreatedAt.Date < weekStart.AddDays(7)));
+            }
+        }
+        else // Год
+        {
+            for (int i = 11; i >= 0; i--)
+            {
+                var month = now.AddMonths(-i);
+                lineLabels.Add(month.ToString("MMM"));
+                lineValues.Add(_allProducts.Count(p => p.CreatedAt.Month == month.Month && p.CreatedAt.Year == month.Year));
+            }
+        }
 
         lineDrawable.Values = lineValues.ToArray();
         lineDrawable.Labels = lineLabels.ToArray();
@@ -266,14 +277,43 @@ _lineChartView.Invalidate();
         _lineChartView.Invalidate();
 
         // --- КРУГОВАЯ ДИАГРАММА ---
-        var catGroups = filtered.GroupBy(p => p.Category).OrderByDescending(g => g.Count()).Take(4).ToList();
-        var donutDrawable = new DonutChartDrawable
+        var chartColors = new[]
+        {
+            Color.FromArgb("#A978F5"),
+            Color.FromArgb("#3978F6"),
+            Color.FromArgb("#F08A35"),
+            Color.FromArgb("#25B99A")
+        };
+        var catGroups = filtered
+            .GroupBy(p => string.IsNullOrWhiteSpace(p.Category) ? "Другое" : p.Category.Trim())
+            .OrderByDescending(g => g.Count())
+            .Take(4)
+            .ToList();
+
+        _donutLegend.Children.Clear();
+        if (catGroups.Count == 0)
+        {
+            _donutLegend.Children.Add(new Label
+            {
+                Text = "Нет данных о категориях",
+                FontSize = 12,
+                TextColor = Colors.Gray,
+                VerticalOptions = LayoutOptions.Center
+            });
+        }
+        else
+        {
+            for (int i = 0; i < catGroups.Count; i++)
+                _donutLegend.Children.Add(CreateLegendItem(chartColors[i], $"{catGroups[i].Key} ({catGroups[i].Count()})"));
+        }
+
+        _donutChartView.Drawable = new DonutChartDrawable
         {
             Values = catGroups.Select(g => (float)g.Count()).ToArray(),
-            Colors = new[] { Color.FromArgb("#A978F5"), Color.FromArgb("#3978F6"), Color.FromArgb("#F08A35"), Color.FromArgb("#25B99A") },
-            BackgroundColor = (Color)Application.Current!.Resources[ThemeManager.Surface]
+            Colors = chartColors,
+            BackgroundColor = (Color)Application.Current!.Resources[ThemeManager.Surface],
+            EmptyMessage = "Нет товаров"
         };
-        _donutChartView.Drawable = donutDrawable;
         _donutChartView.Invalidate();
 
         // --- БЛИЖАЙШИЕ СРОКИ ---
