@@ -12,6 +12,10 @@ public class AccountPage : ContentPage
     private string _userName = "Пользователь";
     private ImageSource? _userAvatar;
     private Grid _rootGrid = null!;
+    
+    // Ссылки на элементы профиля для быстрого обновления без пересоздания страницы
+    private Label _uNameLabel = null!;
+    private Image _avatarImage = null!;
 
     public AccountPage(ProductRepository repo)
     {
@@ -48,29 +52,28 @@ public class AccountPage : ContentPage
         var profileBorder = CreateCard();
         var profileGrid = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }, ColumnSpacing = 12 };
         
-        var avatarImage = new Image { Source = _userAvatar ?? "icon_account.png", WidthRequest = 32, HeightRequest = 32 };
-        avatarImage.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
+        _avatarImage = new Image { Source = _userAvatar ?? "icon_account.png", WidthRequest = 32, HeightRequest = 32 };
+        _avatarImage.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
         var avatar = new Border { 
             WidthRequest = 60, HeightRequest = 60, 
             StrokeShape = new RoundRectangle { CornerRadius = 30 }, 
             Stroke = ThemeManager.AccentColor, StrokeThickness = 2, 
             BackgroundColor = Color.FromArgb("#2A2A35"), 
-            Content = avatarImage,
+            Content = _avatarImage,
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.Center
         };
         
         var nameStack = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
-        var uName = new Label { Text = _userName, FontSize = 18, FontAttributes = FontAttributes.Bold };
+        _uNameLabel = new Label { Text = _userName, FontSize = 18, FontAttributes = FontAttributes.Bold };
         var uRole = new Label { Text = Loc.T("UserRole"), FontSize = 12, TextColor = Colors.Gray };
-        ThemeManager.BindText(uName);
-        nameStack.Children.Add(uName); nameStack.Children.Add(uRole);
+        ThemeManager.BindText(_uNameLabel);
+        nameStack.Children.Add(_uNameLabel); nameStack.Children.Add(uRole);
         
         var pChevron = new Label { Text = ">", FontSize = 18, TextColor = Colors.Gray, VerticalOptions = LayoutOptions.Center };
         profileGrid.Add(avatar, 0, 0); profileGrid.Add(nameStack, 1, 0); profileGrid.Add(pChevron, 2, 0);
         profileBorder.Content = profileGrid;
         
-        // Клик по всему профилю открывает редактор
         profileBorder.GestureRecognizers.Add(new TapGestureRecognizer 
         { 
             Command = new Command(async () => await ShowEditProfilePopup()) 
@@ -87,7 +90,7 @@ public class AccountPage : ContentPage
         var sDesc = new Label { Text = Loc.T("LastSync"), FontSize = 11, TextColor = Colors.Gray };
         ThemeManager.BindText(sTitle);
         syncStack.Children.Add(sTitle); syncStack.Children.Add(sDesc);
-        var check = new Label { Text = "✔", TextColor = Color.FromArgb("#55A630"), FontSize = 20, VerticalOptions = LayoutOptions.Center };
+        var check = new Label { Text = "not", TextColor = Color.FromArgb("#55A630"), FontSize = 20, VerticalOptions = LayoutOptions.Center };
         syncGrid.Add(syncIcon, 0, 0); syncGrid.Add(syncStack, 1, 0); syncGrid.Add(check, 2, 0);
         syncBorder.Content = syncGrid;
         content.Children.Add(syncBorder);
@@ -96,7 +99,6 @@ public class AccountPage : ContentPage
         content.Children.Add(new Label { Text = Loc.T("Profile"), FontSize = 16, FontAttributes = FontAttributes.Bold, Margin = new Thickness(0, 10, 0, 0) });
         var profileList = new VerticalStackLayout { Spacing = 1 };
         
-        //  Кнопка "Изменить имя" теперь рабочая
         profileList.Children.Add(CreateListItem("icon_account.png", Loc.T("ChangeName"), _userName, async () => await ShowEditProfilePopup()));
         profileList.Children.Add(CreateListItem("icon_brush.png", Loc.T("Appearance"), Loc.T("AppearanceDesc"), async () => await Navigation.PushAsync(new CustomizationPage())));
         
@@ -107,7 +109,6 @@ public class AccountPage : ContentPage
         content.Children.Add(new Label { Text = Loc.T("More"), FontSize = 16, FontAttributes = FontAttributes.Bold, Margin = new Thickness(0, 10, 0, 0) });
         var moreList = new VerticalStackLayout { Spacing = 1 };
         
-        //  Новая кнопка "Сменить карту"
         string currentMap = Preferences.Default.Get("preferred_map", "Google");
         moreList.Children.Add(CreateListItem("icon_map.png", "Сменить карту", currentMap, async () => await ShowMapSelectionPopup()));
         
@@ -144,10 +145,20 @@ public class AccountPage : ContentPage
         _rootGrid.Add(new BottomNavBar(4, _repo), 0, 1);
 
         Content = _rootGrid;
+        
+        // ФИКС: Свайп только на корневом Grid, убрали с scroll
+        AddSwipeNavigation(_rootGrid, SwipeDirection.Right, 3);
+        
         ThemeManager.Apply();
     }
 
-    //  КРАСИВОЕ ОКНО РЕДАКТИРОВАНИЯ ПРОФИЛЯ
+    private void AddSwipeNavigation(VisualElement element, SwipeDirection direction, int targetTab)
+    {
+        var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
+        swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, _repo);
+        element.GestureRecognizers.Add(swipe);
+    }
+
     private async Task ShowEditProfilePopup()
     {
         var overlay = new Grid { BackgroundColor = Color.FromRgba(0,0,0,0.7), ZIndex = 100 };
@@ -156,12 +167,11 @@ public class AccountPage : ContentPage
         { 
             StrokeThickness = 2, Stroke = ThemeManager.AccentColor, 
             StrokeShape = new RoundRectangle { CornerRadius = 20 }, 
-            BackgroundColor = Color.FromArgb("#201D28"), // Жесткий цвет для стабильности
+            BackgroundColor = Color.FromArgb("#201D28"),
             Padding = 20, VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.Center,
             WidthRequest = 320
         };
 
-        // Аватарка в поп-апе
         var avatarImg = new Image { Source = _userAvatar ?? "icon_account.png", WidthRequest = 40, HeightRequest = 40 };
         avatarImg.Behaviors.Add(new IconTintColorBehavior { TintColor = ThemeManager.AccentColor });
         var avatarBorder = new Border { WidthRequest = 80, HeightRequest = 80, StrokeShape = new RoundRectangle { CornerRadius = 40 }, Stroke = ThemeManager.AccentColor, StrokeThickness = 2, BackgroundColor = Color.FromArgb("#2A2A35"), Content = avatarImg, HorizontalOptions = LayoutOptions.Center };
@@ -169,27 +179,31 @@ public class AccountPage : ContentPage
         var nameEntry = new Entry { Placeholder = "Ваше имя", Text = _userName, HeightRequest = 50 };
         ThemeManager.BindEntry(nameEntry);
 
-        var btnChangeAvatar = new Border { BackgroundColor = Colors.Transparent, Stroke = ThemeManager.AccentColor, StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 10 }, Padding = new Thickness(0, 10), Content = new Label { Text = "📷 Сменить аватарку", TextColor = ThemeManager.AccentColor, HorizontalOptions = LayoutOptions.Center } };
+        var btnChangeAvatar = new Border { BackgroundColor = Colors.Transparent, Stroke = ThemeManager.AccentColor, StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 10 }, Padding = new Thickness(0, 10), Content = new Label { Text = "Сменить аватарку", TextColor = ThemeManager.AccentColor, HorizontalOptions = LayoutOptions.Center } };
         var btnSave = new Border { BackgroundColor = ThemeManager.AccentColor, StrokeShape = new RoundRectangle { CornerRadius = 10 }, Padding = new Thickness(0, 10), Content = new Label { Text = "Сохранить", TextColor = Colors.White, HorizontalOptions = LayoutOptions.Center } };
         var btnCancel = new Border { BackgroundColor = Colors.Transparent, StrokeShape = new RoundRectangle { CornerRadius = 10 }, Padding = new Thickness(0, 10), Content = new Label { Text = "Отмена", TextColor = Colors.Gray, HorizontalOptions = LayoutOptions.Center } };
 
-        // Клик по аватарке
         btnChangeAvatar.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
             {
-                var photo = await MediaPicker.Default.PickPhotoAsync();
-                if (photo != null)
+                try
                 {
-                    var path = System.IO.Path.Combine(FileSystem.AppDataDirectory, "user_avatar.jpg");
-                    await using (var src = await photo.OpenReadAsync()) 
-                    await using (var dst = File.Create(path)) 
-                        await src.CopyToAsync(dst);
-                    
-                    Preferences.Default.Set("user_avatar", path);
-                    _userAvatar = ImageSource.FromFile(path);
-                    avatarImg.Source = _userAvatar;
+                    var photo = await MediaPicker.Default.PickPhotoAsync();
+                    if (photo != null)
+                    {
+                        var path = System.IO.Path.Combine(FileSystem.AppDataDirectory, "user_avatar.jpg");
+                        await using (var src = await photo.OpenReadAsync()) 
+                        await using (var dst = File.Create(path)) 
+                            await src.CopyToAsync(dst);
+                        
+                        Preferences.Default.Set("user_avatar", path);
+                        _userAvatar = ImageSource.FromFile(path);
+                        avatarImg.Source = _userAvatar;
+                        _avatarImage.Source = _userAvatar; // Обновляем на основном экране
+                    }
                 }
+                catch (Exception ex) { await DisplayAlert("Ошибка", ex.Message, "OK"); }
             })
         });
 
@@ -203,7 +217,9 @@ public class AccountPage : ContentPage
                 {
                     _userName = nameEntry.Text;
                     Preferences.Default.Set("user_name", _userName);
-                    BuildUI(); // Обновляем интерфейс
+                    
+                    
+                    _uNameLabel.Text = _userName;
                 }
                 tcs.SetResult(true);
             })
@@ -235,33 +251,31 @@ public class AccountPage : ContentPage
         _rootGrid.Remove(overlay);
     }
 
-    //  КРАСИВОЕ ОКНО ВЫБОРА КАРТЫ
     private async Task ShowMapSelectionPopup()
-{
-    var allProviders = new[]
     {
-        (Type: Services.Maps.MapProviderType.Osm,    Name: "OpenStreetMap"),
-        (Type: Services.Maps.MapProviderType.Yandex, Name: "Яндекс.Карты"),
-        (Type: Services.Maps.MapProviderType.TwoGis, Name: "2GIS"),
-        (Type: Services.Maps.MapProviderType.Mapbox, Name: "Mapbox (не настроен)"),
-        (Type: Services.Maps.MapProviderType.Google, Name: "Google (не настроен)")
-    };
+        var allProviders = new[]
+        {
+            (Type: Services.Maps.MapProviderType.Osm,    Name: "OpenStreetMap"),
+            (Type: Services.Maps.MapProviderType.Yandex, Name: "Яндекс.Карты"),
+            (Type: Services.Maps.MapProviderType.TwoGis, Name: "2GIS"),
+            (Type: Services.Maps.MapProviderType.Mapbox, Name: "Mapbox (не настроен)"),
+            (Type: Services.Maps.MapProviderType.Google, Name: "Google (не настроен)")
+        };
 
-    var current = Services.Maps.MapConfig.Preferred;
-    var names = allProviders.Select(p => p.Name).ToArray();
-    var selected = await DisplayActionSheet(
-        $"Текущая карта: {allProviders.First(p => p.Type == current).Name}",
-        "Отмена", null, names);
+        var current = Services.Maps.MapConfig.Preferred;
+        var names = allProviders.Select(p => p.Name).ToArray();
+        var selected = await DisplayActionSheet(
+            $"Текущая карта: {allProviders.First(p => p.Type == current).Name}",
+            "Отмена", null, names);
 
-    if (selected == null || selected == "Отмена") return;
+        if (selected == null || selected == "Отмена") return;
 
-    var chosen = allProviders.First(p => p.Name == selected);
-    Services.Maps.MapConfig.SetPreferred(chosen.Type);
+        var chosen = allProviders.First(p => p.Name == selected);
+        Services.Maps.MapConfig.SetPreferred(chosen.Type);
 
-    // Перерисовываем Account (сохранение синхронизируется через Preferences)
-    Content = null;
-    BuildUI();
-}
+        Content = null;
+        BuildUI();
+    }
         
     private Border CreateCard()
     {
