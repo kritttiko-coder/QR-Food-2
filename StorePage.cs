@@ -28,7 +28,6 @@ public class StorePage : ContentPage
     
     private Image _refreshIcon = null!;
     
-    // Защита от двойных вызовов и бесконечных попыток
     private bool _isLoadingLocation = false; 
     private bool _locationLoadAttempted = false;
 
@@ -54,6 +53,7 @@ public class StorePage : ContentPage
             ?? new StoreSearchService(Enumerable.Empty<IPlacesProvider>(), new PlacesCache());
 
         Title = Loc.T("StoreTitle");
+        NavigationPage.SetHasNavigationBar(this, false); // Убираем серую панель
         ThemeManager.BindPage(this);
         LoadShoppingList();
         ThemeManager.Apply();
@@ -63,8 +63,6 @@ public class StorePage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        
-        // ФИКС 2: Запускаем загрузку только 1 раз, если еще не пытались
         if (!_locationLoadAttempted && !_isLoadingLocation)
         {
             _locationLoadAttempted = true;
@@ -136,7 +134,6 @@ public class StorePage : ContentPage
             Padding = new Thickness(8, 0), Content = search
         };
         
-        // ФИКС 5: Неоновое свечение на тонкой рамке поиска, а не на всей панели
         try { searchFrame.Shadow = new Shadow { Brush = new SolidColorBrush(ThemeManager.AccentColor), Offset = new Point(0, 0), Radius = 10, Opacity = 0.25f }; } catch { }
 
         search.TextChanged += (_, e) =>
@@ -190,7 +187,6 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#12111E"),
             Padding = new Thickness(12), Content = leftContent
         };
-        // Убрали Shadow с панели (ФИКС 5)
         mainGrid.Add(leftPanel, 0, 0);
 
         // Правая колонка
@@ -238,7 +234,6 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#151321"),
             Content = new ScrollView { Content = storesContainer, VerticalScrollBarVisibility = ScrollBarVisibility.Never }
         };
-        // Убрали Shadow с панели (ФИКС 5)
         rightGrid.Add(storesPanel, 0, 1);
         mainGrid.Add(rightGrid, 1, 0);
 
@@ -268,7 +263,7 @@ public class StorePage : ContentPage
 
         var pageContent = new VerticalStackLayout
         {
-            Padding = new Thickness(18, 22, 18, 20), Spacing = 14,
+            Padding = new Thickness(18, 40, 18, 20), Spacing = 14, // Padding Top 40 из-за отсутствия панели навигации
             Children = { header, searchFrame, mainGrid, templateCard }
         };
 
@@ -278,6 +273,10 @@ public class StorePage : ContentPage
         _rootGrid.Add(scroll, 0, 0);
         _rootGrid.Add(new BottomNavBar(1, _repo), 0, 1);
         Content = _rootGrid;
+
+        // ФИКС: Свайпы только на корневом Grid, убрали дублирование со ScrollView
+        AddSwipeNavigation(_rootGrid, SwipeDirection.Left, 3);
+        AddSwipeNavigation(_rootGrid, SwipeDirection.Right, 0);
 
         RenderShoppingList();
     }
@@ -298,7 +297,6 @@ public class StorePage : ContentPage
             BackgroundColor = Color.FromArgb("#171522"), HeightRequest = 48, Padding = new Thickness(3, 0),
             Content = new Label { Text = text, TextColor = color, FontSize = 13, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation }
         };
-        // Легкий неон на тонких контурах кнопок (ФИКС 5)
         border.Shadow = new Shadow { Brush = new SolidColorBrush(color), Offset = new Point(0, 0), Radius = 8, Opacity = 0.4f };
         return border;
     }
@@ -401,7 +399,6 @@ public class StorePage : ContentPage
             var lat = _currentLocation.Latitude.ToString(CultureInfo.InvariantCulture);
             var lon = _currentLocation.Longitude.ToString(CultureInfo.InvariantCulture);
 
-            // ФИКС 1: Убраны Markdown-скобки!
             string uri = MapConfig.Preferred switch
             {
                 MapProviderType.Yandex => $"https://yandex.ru/maps/?pt={lon},{lat}&z=15&l=map",
@@ -581,7 +578,6 @@ public class StorePage : ContentPage
             return;
         }
 
-        // ФИКС 6: Сначала фильтруем, а потом проверяем на пустоту
         var filtered = _nearbyStores.Where(s => string.IsNullOrWhiteSpace(_searchText) || s.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase) || (s.Address ?? "").Contains(_searchText, StringComparison.OrdinalIgnoreCase)).ToList();
 
         if (filtered.Count == 0)
@@ -615,7 +611,6 @@ public class StorePage : ContentPage
             var lat = store.Lat.ToString(CultureInfo.InvariantCulture);
             var lon = store.Lng.ToString(CultureInfo.InvariantCulture);
             
-            // ФИКС 1: Убраны Markdown-скобки!
             string uri = MapConfig.Preferred switch
             {
                 MapProviderType.Yandex => $"https://yandex.ru/maps/?pt={lon},{lat}&z=18&l=map",
@@ -627,21 +622,11 @@ public class StorePage : ContentPage
         catch (Exception ex) { await DisplayAlert("Карта", $"Ошибка: {ex.Message}", "OK"); }
     }
 
-    protected override void OnNavigatedTo(NavigatedToEventArgs args)
+    // ФИКС: View вместо VisualElement
+    private void AddSwipeNavigation(View element, SwipeDirection direction, int targetTab)
     {
-        base.OnNavigatedTo(args);
-        if (Content == null) return;
-
-        // ФИКС 3: Не очищаем все жесты подряд, а проверяем, добавлены ли свайпы
-        if (Content.GestureRecognizers.Count == 0)
-        {
-            var swipeL = new SwipeGestureRecognizer { Direction = SwipeDirection.Left, Threshold = 100 };
-            swipeL.Swiped += (_, _) => BottomNavBar.SwitchToTab(3, _repo);
-            Content.GestureRecognizers.Add(swipeL);
-
-            var swipeR = new SwipeGestureRecognizer { Direction = SwipeDirection.Right, Threshold = 100 };
-            swipeR.Swiped += (_, _) => BottomNavBar.SwitchToTab(0, _repo);
-            Content.GestureRecognizers.Add(swipeR);
-        }
+        var swipe = new SwipeGestureRecognizer { Direction = direction, Threshold = 70 };
+        swipe.Swiped += (_, _) => BottomNavBar.SwitchToTab(targetTab, _repo);
+        element.GestureRecognizers.Add(swipe);
     }
 }
