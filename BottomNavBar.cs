@@ -35,7 +35,6 @@ public class BottomNavBar : ContentView
         for (int i = 0; i < 5; i++)
         {
             if (i == 2) continue; 
-
             int arrayIndex = i > 2 ? i - 1 : i;
             int tabIndex = i; 
             
@@ -84,13 +83,13 @@ public class BottomNavBar : ContentView
             WidthRequest = 64, HeightRequest = 64,
             StrokeShape = new RoundRectangle { CornerRadius = 32 },
             StrokeThickness = 4, Stroke = ThemeManager.AccentColor,
-            BackgroundColor = Color.FromArgb("#1C1C22"),
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.Center, 
             Margin = new Thickness(0, -20, 0, 0), 
             ZIndex = 10,
             Padding = new Thickness(10) 
         };
+        qrBorder.SetDynamicResource(VisualElement.BackgroundColorProperty, ThemeManager.SurfaceAlt); // Адаптация к теме
 
         var qrImg = new Image
         {
@@ -126,6 +125,11 @@ public class BottomNavBar : ContentView
             4 => new AccountPage(repo),
             _ => new MainPage(repo)
         };
-        Application.Current!.MainPage = new NavigationPage(nextPage);
+        
+        // ФИКС: Отключаем стандартную верхнюю панель
+        NavigationPage.SetHasNavigationBar(nextPage, false);
+        
+        var navPage = new NavigationPage(nextPage);
+        Application.Current!.MainPage = navPage;
     }
 }
