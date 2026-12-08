@@ -447,7 +447,7 @@ public class StorePage : ContentPage
             _miniMap = null;
         }
 
-        View mapContent = _miniMap
+        View mapContent = (View?)_miniMap
             ?? new Label
             {
                 Text = "Карта временно недоступна",
