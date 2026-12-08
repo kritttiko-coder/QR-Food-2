@@ -39,6 +39,9 @@ public class StorePage : ContentPage
     private bool _isLoadingLocation;
     private bool _locationLoadAttempted;
 
+    // Защита от обращения к UI, когда страница уже скрыта/выгружается.
+    private bool _isPageDisappearing;
+
     private List<ShoppingItem> _shoppingItems = new();
     private IReadOnlyList<NearbyStore> _nearbyStores =
         Array.Empty<NearbyStore>();
@@ -58,8 +61,7 @@ public class StorePage : ContentPage
     {
         _repo = repo;
 
-        // Получаем сервисы из DI-контейнера.
-        // Не создаём их вручную: у них могут быть дополнительные зависимости.
+        // Берём сервисы только из DI. Не создаём вручную.
         var services = IPlatformApplication.Current?.Services;
 
         _storeService = services?.GetService<StoreService>();
@@ -67,15 +69,10 @@ public class StorePage : ContentPage
         _storeSearch = services?.GetService<StoreSearchService>();
 
         Title = Loc.T("StoreTitle");
-
         NavigationPage.SetHasNavigationBar(this, false);
-
         ThemeManager.BindPage(this);
-
         LoadShoppingList();
-
         ThemeManager.Apply();
-
         BuildUI();
     }
 
@@ -83,11 +80,48 @@ public class StorePage : ContentPage
     {
         base.OnAppearing();
 
+        // Страница снова на экране — снимаем флаг.
+        _isPageDisappearing = false;
+
+        // Плавное появление. Ошибки анимации не должны валить приложение.
+        try
+        {
+            Opacity = 0;
+            await FadeTo(1, 200, Easing.CubicOut);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"[StorePage] Fade error: {ex}");
+            Opacity = 1;
+        }
+
+        if (_isPageDisappearing)
+            return;
+
+        // Если данные уже были загружены, пока страница была скрыта,
+        // UI мог не успеть обновиться — докрасим.
+        if (_nearbyStores.Count > 0 || _currentLocation != null)
+        {
+            try { RenderStores(); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[StorePage] Re-render stores on appear: {ex}");
+            }
+        }
+
         if (!_locationLoadAttempted && !_isLoadingLocation)
         {
             _locationLoadAttempted = true;
             await LoadLocationAndStoresAsync();
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _isPageDisappearing = true;
     }
 
     // =========================================================
@@ -275,9 +309,6 @@ public class StorePage : ContentPage
             Padding = new Thickness(8, 0),
             Content = search
         };
-
-        // Свечение всей поисковой карточки убрано.
-        // Неоновый эффект используется только на отдельных линиях.
 
         search.TextChanged += (_, e) =>
         {
@@ -722,7 +753,6 @@ public class StorePage : ContentPage
         Content = _rootGrid;
 
         // Горизонтальная навигация.
-        // Влево — статистика, вправо — главная.
         AddSwipeNavigation(scroll, SwipeDirection.Left, 3);
         AddSwipeNavigation(scroll, SwipeDirection.Right, 0);
 
@@ -793,9 +823,6 @@ public class StorePage : ContentPage
             }
         };
 
-        // Неоновая тень всей кнопки убрана.
-        // Сохраняем только тонкую цветную рамку.
-
         return border;
     }
 
@@ -807,21 +834,25 @@ public class StorePage : ContentPage
     {
         if (_storeSearch == null)
         {
-            await DisplayAlert(
-                "Ошибка",
-                "Сервис поиска магазинов недоступен.",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка",
+                    "Сервис поиска магазинов недоступен.",
+                    "OK");
+            }
             return;
         }
 
         if (_currentLocation == null)
         {
-            await DisplayAlert(
-                "Обновление",
-                "Сначала нужно определить местоположение.",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Обновление",
+                    "Сначала нужно определить местоположение.",
+                    "OK");
+            }
             return;
         }
 
@@ -844,21 +875,31 @@ public class StorePage : ContentPage
 
             _nearbyStores = stores ?? Array.Empty<NearbyStore>();
 
-            MainThread.BeginInvokeOnMainThread(RenderStores);
+            if (_isPageDisappearing)
+                return;
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_isPageDisappearing) return;
+                RenderStores();
+            });
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine(
                 $"[StorePage] Refresh error: {ex}");
 
-            await DisplayAlert(
-                "Ошибка обновления",
-                ex.Message,
-                "OK");
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка обновления",
+                    ex.Message,
+                    "OK");
+            }
         }
         finally
         {
-            _refreshIcon.Rotation = 0;
+            try { _refreshIcon.Rotation = 0; } catch { /* страница могла быть выгружена */ }
         }
     }
 
@@ -877,12 +918,12 @@ public class StorePage : ContentPage
         {
             if (_storeService == null || _storeSearch == null)
             {
+                _nearbyStores = Array.Empty<NearbyStore>();
+
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
+                    if (_isPageDisappearing) return;
                     _locText.Text = "Сервисы недоступны";
-
-                    _nearbyStores = Array.Empty<NearbyStore>();
-
                     RenderStores();
                 });
 
@@ -894,14 +935,16 @@ public class StorePage : ContentPage
 
             if (userLocation == null)
             {
+                _currentLocation = null;
+                _nearbyStores = Array.Empty<NearbyStore>();
+
+                if (_isPageDisappearing)
+                    return;
+
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
+                    if (_isPageDisappearing) return;
                     _locText.Text = "GPS отключен";
-
-                    _currentLocation = null;
-
-                    _nearbyStores = Array.Empty<NearbyStore>();
-
                     RenderStores();
                 });
 
@@ -920,8 +963,13 @@ public class StorePage : ContentPage
 
             _nearbyStores = stores ?? Array.Empty<NearbyStore>();
 
+            if (_isPageDisappearing)
+                return;
+
             MainThread.BeginInvokeOnMainThread(() =>
             {
+                if (_isPageDisappearing) return;
+
                 _locText.Text = string.IsNullOrWhiteSpace(city)
                     ? "Определено по GPS"
                     : city;
@@ -934,12 +982,15 @@ public class StorePage : ContentPage
             System.Diagnostics.Debug.WriteLine(
                 $"[StorePage] Location error: {ex}");
 
+            _nearbyStores = Array.Empty<NearbyStore>();
+
+            if (_isPageDisappearing)
+                return;
+
             MainThread.BeginInvokeOnMainThread(() =>
             {
+                if (_isPageDisappearing) return;
                 _locText.Text = "Ошибка загрузки";
-
-                _nearbyStores = Array.Empty<NearbyStore>();
-
                 RenderStores();
             });
         }
@@ -990,16 +1041,17 @@ public class StorePage : ContentPage
             return;
 
         _currentLocation = selectedLocation;
-
         _locText.Text = selected;
 
         if (_storeSearch == null)
         {
-            await DisplayAlert(
-                "Ошибка",
-                "Сервис поиска магазинов недоступен.",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка",
+                    "Сервис поиска магазинов недоступен.",
+                    "OK");
+            }
             return;
         }
 
@@ -1012,6 +1064,9 @@ public class StorePage : ContentPage
 
             _nearbyStores = stores ?? Array.Empty<NearbyStore>();
 
+            if (_isPageDisappearing)
+                return;
+
             RenderStores();
         }
         catch (Exception ex)
@@ -1019,10 +1074,13 @@ public class StorePage : ContentPage
             System.Diagnostics.Debug.WriteLine(
                 $"[StorePage] City search error: {ex}");
 
-            await DisplayAlert(
-                "Ошибка",
-                "Не удалось загрузить магазины для выбранного города.",
-                "OK");
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка",
+                    "Не удалось загрузить магазины для выбранного города.",
+                    "OK");
+            }
         }
     }
 
@@ -1036,11 +1094,13 @@ public class StorePage : ContentPage
         {
             if (_currentLocation == null)
             {
-                await DisplayAlert(
-                    "Карта",
-                    "Местоположение недоступно.",
-                    "OK");
-
+                if (!_isPageDisappearing)
+                {
+                    await DisplayAlert(
+                        "Карта",
+                        "Местоположение недоступно.",
+                        "OK");
+                }
                 return;
             }
 
@@ -1066,10 +1126,13 @@ public class StorePage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlert(
-                "Карта",
-                $"Ошибка: {ex.Message}",
-                "OK");
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Карта",
+                    $"Ошибка: {ex.Message}",
+                    "OK");
+            }
         }
     }
 
@@ -1135,14 +1198,18 @@ public class StorePage : ContentPage
 
             SaveShoppingList();
 
+            if (_isPageDisappearing) return;
             RenderShoppingList();
         }
         catch (Exception ex)
         {
-            await DisplayAlert(
-                "Ошибка",
-                ex.Message,
-                "OK");
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка",
+                    ex.Message,
+                    "OK");
+            }
         }
     }
 
@@ -1157,11 +1224,13 @@ public class StorePage : ContentPage
 
         if (checkedCount == 0)
         {
-            await DisplayAlert(
-                "Список покупок",
-                "Отметьте товары для удаления.",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Список покупок",
+                    "Отметьте товары для удаления.",
+                    "OK");
+            }
             return;
         }
 
@@ -1178,6 +1247,7 @@ public class StorePage : ContentPage
 
         SaveShoppingList();
 
+        if (_isPageDisappearing) return;
         RenderShoppingList();
     }
 
@@ -1225,11 +1295,13 @@ public class StorePage : ContentPage
         {
             if (_storeService == null)
             {
-                await DisplayAlert(
-                    "Ошибка",
-                    "Сервис шаблонов недоступен.",
-                    "OK");
-
+                if (!_isPageDisappearing)
+                {
+                    await DisplayAlert(
+                        "Ошибка",
+                        "Сервис шаблонов недоступен.",
+                        "OK");
+                }
                 return;
             }
 
@@ -1263,6 +1335,7 @@ public class StorePage : ContentPage
 
         SaveShoppingList();
 
+        if (_isPageDisappearing) return;
         RenderShoppingList();
     }
 
@@ -1331,11 +1404,13 @@ public class StorePage : ContentPage
 
         if (templateItems.Count == 0)
         {
-            await DisplayAlert(
-                "Шаблон",
-                "Не сохранён: нет товаров.",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Шаблон",
+                    "Не сохранён: нет товаров.",
+                    "OK");
+            }
             return;
         }
 
@@ -1362,11 +1437,13 @@ public class StorePage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlert(
-                "Ошибка",
-                $"Не удалось сохранить шаблон: {ex.Message}",
-                "OK");
-
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Ошибка",
+                    $"Не удалось сохранить шаблон: {ex.Message}",
+                    "OK");
+            }
             return;
         }
 
@@ -1390,6 +1467,7 @@ public class StorePage : ContentPage
 
             SaveShoppingList();
 
+            if (_isPageDisappearing) return;
             RenderShoppingList();
         }
     }
@@ -1793,10 +1871,13 @@ public class StorePage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlert(
-                "Карта",
-                $"Ошибка: {ex.Message}",
-                "OK");
+            if (!_isPageDisappearing)
+            {
+                await DisplayAlert(
+                    "Карта",
+                    $"Ошибка: {ex.Message}",
+                    "OK");
+            }
         }
     }
 
